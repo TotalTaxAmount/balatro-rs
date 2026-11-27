@@ -1211,7 +1211,40 @@ impl Game {
         let made = SelectHand::new(played.to_vec())
             .best_hand_with_rules(self.hand_rules())
             .ok()?;
+        self.calc_score_pure_made(played, made)
+    }
 
+    /// Same as [`calc_score_pure`], with a made hand already computed by the
+    /// caller. `made` must describe the same selected cards; this avoids
+    /// recomputing hand classification for every subset in the planner.
+    pub fn calc_score_pure_made(&self, played: &[Card], made: MadeHand) -> Option<ScoreEvaluation> {
+        self.calc_score_pure_inner(played, made, true)
+    }
+
+    /// Score/money/min/max without cloning `jokers_after`. Hot search paths
+    /// rank plays but never consume the post-play joker state.
+    pub fn calc_score_pure_summary(&self, played: &[Card]) -> Option<ScoreEvaluation> {
+        let made = SelectHand::new(played.to_vec())
+            .best_hand_with_rules(self.hand_rules())
+            .ok()?;
+        self.calc_score_pure_inner(played, made, false)
+    }
+
+    /// [`calc_score_pure_summary`] with a precomputed made hand.
+    pub fn calc_score_pure_made_summary(
+        &self,
+        played: &[Card],
+        made: MadeHand,
+    ) -> Option<ScoreEvaluation> {
+        self.calc_score_pure_inner(played, made, false)
+    }
+
+    fn calc_score_pure_inner(
+        &self,
+        played: &[Card],
+        made: MadeHand,
+        collect_jokers: bool,
+    ) -> Option<ScoreEvaluation> {
         let hand_cards = self.available.cards();
         let selected: HashSet<usize> = played.iter().map(|card| card.id).collect();
         let available = Available::from_cards(
@@ -1247,14 +1280,18 @@ impl Game {
                 max_score: score,
                 triggers: 0,
                 exact: true,
-                jokers_after: game.jokers.clone(),
+                jokers_after: if collect_jokers {
+                    game.jokers.clone()
+                } else {
+                    Vec::new()
+                },
             });
         }
 
         // Uniform ranges (Misprint) are linear in Mult, so min/EV/max are
         // exact with three scripted passes.
         if triggers.is_empty() && !ranges.is_empty() {
-            let run = |values: Vec<f64>| {
+            let run = |values: Vec<f64>, collect: bool| {
                 let mut game = self.clone();
                 game.available = available.clone();
                 game.plays = self.plays.saturating_sub(1);
@@ -1265,11 +1302,19 @@ impl Game {
                 game.range_script_pos = 0;
                 let score = game.calc_score(made.clone());
                 let money = game.money as i64 - self.money as i64;
-                (score, money, game.jokers.clone())
+                let jokers = if collect {
+                    game.jokers.clone()
+                } else {
+                    Vec::new()
+                };
+                (score, money, jokers)
             };
-            let min = run(ranges.iter().map(|(min, _)| *min).collect());
-            let max = run(ranges.iter().map(|(_, max)| *max).collect());
-            let mid = run(ranges.iter().map(|(min, max)| (min + max) / 2.0).collect());
+            let min = run(ranges.iter().map(|(min, _)| *min).collect(), false);
+            let max = run(ranges.iter().map(|(_, max)| *max).collect(), false);
+            let mid = run(
+                ranges.iter().map(|(min, max)| (min + max) / 2.0).collect(),
+                collect_jokers,
+            );
             return Some(ScoreEvaluation {
                 score: mid.0 as f64,
                 money_delta: mid.1 as f64,
@@ -1289,7 +1334,11 @@ impl Game {
             let mut expected_money = 0.0;
             let mut min_score = usize::MAX;
             let mut max_score = 0;
-            let mut jokers_after = self.jokers.clone();
+            let mut jokers_after = if collect_jokers {
+                self.jokers.clone()
+            } else {
+                Vec::new()
+            };
 
             for mask in 0..(1u64 << triggers.len()) {
                 let prob_script: Vec<bool> = (0..triggers.len())
@@ -1344,7 +1393,7 @@ impl Game {
                     min_score = min_score.min(low).min(high);
                     max_score = max_score.max(low).max(high);
                 }
-                if mask == 0 {
+                if mask == 0 && collect_jokers {
                     jokers_after = game.jokers.clone();
                 }
             }
@@ -1366,7 +1415,11 @@ impl Game {
         let mut total_money = 0.0;
         let mut min_score = usize::MAX;
         let mut max_score = 0;
-        let mut jokers_after = self.jokers.clone();
+        let mut jokers_after = if collect_jokers {
+            self.jokers.clone()
+        } else {
+            Vec::new()
+        };
 
         for sample in 0..SAMPLES {
             let mut game = self.clone();
@@ -1389,7 +1442,7 @@ impl Game {
             total_money += money_delta as f64;
             min_score = min_score.min(score);
             max_score = max_score.max(score);
-            if sample == 0 {
+            if sample == 0 && collect_jokers {
                 jokers_after = game.jokers.clone();
             }
         }
@@ -6641,6 +6694,37 @@ mod tests {
             game.planetarium.level(HandRank::HighCard).plays,
             before_plays
         );
+    }
+
+    #[test]
+    fn test_calc_score_pure_summary_matches_full_evaluation() {
+        let mut card = Card::new(Value::Ace, Suit::Heart);
+        card.enhancement = Some(Enhancement::Lucky);
+        let game = single_card_game(card);
+        let made = SelectHand::new(vec![card])
+            .best_hand_with_rules(game.hand_rules())
+            .expect("made hand");
+
+        let full = game.calc_score_pure(&[card]).expect("full");
+        let summary = game.calc_score_pure_summary(&[card]).expect("summary");
+        let made_full = game
+            .calc_score_pure_made(&[card], made.clone())
+            .expect("made full");
+        let made_summary = game
+            .calc_score_pure_made_summary(&[card], made)
+            .expect("made summary");
+
+        for evaluation in [&summary, &made_full, &made_summary] {
+            assert_eq!(evaluation.score.to_bits(), full.score.to_bits());
+            assert_eq!(evaluation.money_delta.to_bits(), full.money_delta.to_bits());
+            assert_eq!(evaluation.min_score, full.min_score);
+            assert_eq!(evaluation.max_score, full.max_score);
+            assert_eq!(evaluation.triggers, full.triggers);
+            assert_eq!(evaluation.exact, full.exact);
+        }
+        assert_eq!(full.jokers_after.len(), game.jokers.len());
+        assert!(summary.jokers_after.is_empty());
+        assert!(made_summary.jokers_after.is_empty());
     }
 
     #[test]
