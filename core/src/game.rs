@@ -41,6 +41,10 @@ fn default_glass_x_mult() -> f64 {
     2.0
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// How probabilistic scoring effects resolve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProbMode {
@@ -51,6 +55,8 @@ pub enum ProbMode {
     Count,
     /// Consume forced outcomes from `prob_script`.
     Scripted,
+    /// Accumulate expected values for independent scoring probabilities.
+    Expected,
 }
 
 /// Result of evaluating one hypothetical play without mutating the caller.
@@ -131,6 +137,16 @@ pub struct Game {
     pub glass_x_mult: f64,
     pub score: usize,
     pub prob_mult: u32,
+    /// Use the analytic expected-value path for independent scoring
+    /// probabilities. Set false to force the bit-exact branch enumeration.
+    #[cfg_attr(feature = "serde", serde(skip, default = "default_true"))]
+    pub fast_prob_scoring: bool,
+    /// Expected probabilistic money accumulated during `Expected` mode.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) expected_money: f64,
+    /// Set when a scoring call site has no expected-value implementation.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) expected_unsupported: bool,
     /// Transient scoring mode; never persisted.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) prob_mode: ProbMode,
@@ -339,6 +355,9 @@ impl Game {
             glass_x_mult: default_glass_x_mult(),
             score: config.base_score,
             prob_mult: 1,
+            fast_prob_scoring: true,
+            expected_money: 0.0,
+            expected_unsupported: false,
             prob_mode: ProbMode::Sampled,
             prob_trace: Vec::new(),
             prob_script: Vec::new(),
@@ -1085,7 +1104,7 @@ impl Game {
         self.set_mult_value(value);
     }
 
-    pub fn prob_roll(&mut self, numerator: u32, denominator: u32) -> bool {
+    fn normalized_probability(&self, numerator: u32, denominator: u32) -> (u32, u32, f64) {
         let numerator = if self
             .effect_registry
             .rule_flags
@@ -1096,6 +1115,125 @@ impl Game {
             numerator
         };
         let numerator = numerator.saturating_mul(self.prob_mult);
+        let probability = numerator.min(denominator) as f64 / denominator.max(1) as f64;
+        (numerator, denominator, probability)
+    }
+
+    fn prob_expected_value(&mut self, numerator: u32, denominator: u32) -> f64 {
+        let (numerator, denominator, probability) =
+            self.normalized_probability(numerator, denominator);
+        self.prob_trace.push((numerator, denominator));
+        probability
+    }
+
+    /// Add `amount` Mult with probability `numerator / denominator`. In
+    /// `Expected` mode this adds the expected fraction and returns false.
+    pub(crate) fn prob_add_mult_frac(
+        &mut self,
+        amount: f64,
+        numerator: u32,
+        denominator: u32,
+    ) -> bool {
+        match self.prob_mode {
+            ProbMode::Expected => {
+                let probability = self.prob_expected_value(numerator, denominator);
+                self.add_mult_frac(amount * probability);
+                false
+            }
+            ProbMode::Count => {
+                self.prob_expected_value(numerator, denominator);
+                false
+            }
+            _ => {
+                if self.prob_roll(numerator, denominator) {
+                    self.add_mult_frac(amount);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Add money with probability `numerator / denominator`.
+    pub(crate) fn prob_add_money(
+        &mut self,
+        amount: usize,
+        numerator: u32,
+        denominator: u32,
+    ) -> bool {
+        match self.prob_mode {
+            ProbMode::Expected => {
+                let probability = self.prob_expected_value(numerator, denominator);
+                self.expected_money += amount as f64 * probability;
+                false
+            }
+            ProbMode::Count => {
+                self.prob_expected_value(numerator, denominator);
+                false
+            }
+            _ => {
+                if self.prob_roll(numerator, denominator) {
+                    self.money += amount;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Multiply Mult by `factor` with probability `numerator / denominator`.
+    pub(crate) fn prob_multiply(&mut self, factor: f64, numerator: u32, denominator: u32) -> bool {
+        match self.prob_mode {
+            ProbMode::Expected => {
+                let probability = self.prob_expected_value(numerator, denominator);
+                self.multiply_mult(1.0 + (factor - 1.0) * probability);
+                false
+            }
+            ProbMode::Count => {
+                self.prob_expected_value(numerator, denominator);
+                false
+            }
+            _ => {
+                if self.prob_roll(numerator, denominator) {
+                    self.multiply_mult(factor);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Add a uniform range value to Mult. `Expected` uses the midpoint.
+    pub(crate) fn prob_add_range(&mut self, min: f64, max: f64) {
+        match self.prob_mode {
+            ProbMode::Expected => {
+                self.range_trace.push((min, max));
+                self.add_mult_frac((min + max) / 2.0);
+            }
+            ProbMode::Count => self.range_trace.push((min, max)),
+            _ => {
+                let value = self.random_range(min, max);
+                self.add_mult_frac(value);
+            }
+        }
+    }
+
+    /// Roll a probability whose outcome does not affect score (e.g. a tarot
+    /// generator). `Expected` records the call site and returns false.
+    pub(crate) fn prob_note(&mut self, numerator: u32, denominator: u32) -> bool {
+        if self.prob_mode == ProbMode::Expected {
+            self.prob_expected_value(numerator, denominator);
+            false
+        } else {
+            self.prob_roll(numerator, denominator)
+        }
+    }
+
+    pub fn prob_roll(&mut self, numerator: u32, denominator: u32) -> bool {
+        let (numerator, denominator, _) = self.normalized_probability(numerator, denominator);
         match self.prob_mode {
             ProbMode::Sampled => self.backend.prob_roll(numerator, denominator),
             ProbMode::Count => {
@@ -1110,6 +1248,13 @@ impl Game {
                     .unwrap_or(false);
                 self.prob_script_pos += 1;
                 outcome
+            }
+            ProbMode::Expected => {
+                // An unmigrated probabilistic call site cannot be handled
+                // analytically. The caller discards this pass and reruns the
+                // exact branch enumeration.
+                self.expected_unsupported = true;
+                false
             }
         }
     }
@@ -1187,6 +1332,10 @@ impl Game {
                 self.range_script_pos += 1;
                 value
             }
+            ProbMode::Expected => {
+                self.expected_unsupported = true;
+                min
+            }
         }
     }
 
@@ -1240,6 +1389,143 @@ impl Game {
     }
 
     fn calc_score_pure_inner(
+        &self,
+        played: &[Card],
+        made: MadeHand,
+        collect_jokers: bool,
+    ) -> Option<ScoreEvaluation> {
+        // The analytic path is a search-ranking approximation because the
+        // client floors the final score; keep the public/full evaluation
+        // (`collect_jokers`) on the bit-exact branch enumeration.
+        if self.fast_prob_scoring && !collect_jokers {
+            if let Some(evaluation) = self.calc_score_pure_expected(played, &made, false) {
+                return Some(evaluation);
+            }
+        }
+        self.calc_score_pure_exact(played, made, collect_jokers)
+    }
+
+    /// Analytic expected score for independent scoring probabilities. Returns
+    /// `None` when a correlated effect (Lucky Cat, Space Joker), money-scaling
+    /// joker, or unmigrated probabilistic call site requires the exact branch
+    /// enumeration.
+    fn calc_score_pure_expected(
+        &self,
+        played: &[Card],
+        made: &MadeHand,
+        collect_jokers: bool,
+    ) -> Option<ScoreEvaluation> {
+        if self
+            .jokers
+            .iter()
+            .any(|joker| matches!(joker, Jokers::LuckyCat(_) | Jokers::SpaceJoker(_)))
+        {
+            return None;
+        }
+
+        let hand_cards = self.available.cards();
+        let selected: HashSet<usize> = played.iter().map(|card| card.id).collect();
+        let available = Available::from_cards(
+            hand_cards
+                .iter()
+                .map(|card| (*card, selected.contains(&card.id)))
+                .collect(),
+        );
+
+        let mut game = self.clone();
+        game.available = available.clone();
+        game.plays = self.plays.saturating_sub(1);
+        game.prob_mode = ProbMode::Expected;
+        game.expected_money = 0.0;
+        game.expected_unsupported = false;
+        game.prob_trace.clear();
+        game.range_trace.clear();
+        let score = game.calc_score(made.clone());
+
+        if game.expected_unsupported {
+            return None;
+        }
+        // Probabilistic money changes Bull/Bootstraps if they are present.
+        // Their integer floor makes the analytic expected score inexact.
+        if game.expected_money > 0.0
+            && self
+                .jokers
+                .iter()
+                .any(|joker| matches!(joker, Jokers::Bull(_) | Jokers::Bootstraps(_)))
+        {
+            return None;
+        }
+
+        let triggers = game.prob_trace.clone();
+        let ranges = game.range_trace.clone();
+        let money_delta = (game.money as f64 - self.money as f64) + game.expected_money;
+
+        if triggers.is_empty() && ranges.is_empty() {
+            return Some(ScoreEvaluation {
+                score: score as f64,
+                money_delta,
+                min_score: score,
+                max_score: score,
+                triggers: 0,
+                exact: true,
+                jokers_after: if collect_jokers {
+                    game.jokers.clone()
+                } else {
+                    Vec::new()
+                },
+            });
+        }
+
+        // Every scoring proc is monotone: all-fail is the minimum and
+        // all-succeed is the maximum. Range effects use their endpoint.
+        let low = self.calc_score_scripted(made, &available, &triggers, &ranges, false, false)?;
+        let high = self.calc_score_scripted(made, &available, &triggers, &ranges, true, true)?;
+
+        Some(ScoreEvaluation {
+            score: score as f64,
+            money_delta,
+            min_score: low.min(high),
+            max_score: low.max(high),
+            triggers: triggers.len() + ranges.len(),
+            exact: true,
+            jokers_after: if collect_jokers {
+                game.jokers.clone()
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    fn calc_score_scripted(
+        &self,
+        made: &MadeHand,
+        available: &Available,
+        triggers: &[(u32, u32)],
+        ranges: &[(f64, f64)],
+        success: bool,
+        range_max: bool,
+    ) -> Option<usize> {
+        let mut game = self.clone();
+        game.available = available.clone();
+        game.plays = self.plays.saturating_sub(1);
+        game.prob_mode = ProbMode::Scripted;
+        game.prob_script = vec![success; triggers.len()];
+        game.prob_script_pos = 0;
+        game.range_script = ranges
+            .iter()
+            .map(|(min, max)| if range_max { *max } else { *min })
+            .collect();
+        game.range_script_pos = 0;
+        let score = game.calc_score(made.clone());
+        // If outcomes changed the set of call sites the traces no longer
+        // align; fall back to exact enumeration.
+        if game.prob_script_pos != triggers.len() || game.range_script_pos != ranges.len() {
+            return None;
+        }
+        Some(score)
+    }
+
+    fn calc_score_pure_exact(
         &self,
         played: &[Card],
         made: MadeHand,
@@ -1658,14 +1944,8 @@ impl Game {
                     Some(Enhancement::Glass) => self.multiply_mult(self.glass_x_mult),
                     Some(Enhancement::Lucky) => {
                         let mut triggered = false;
-                        if self.prob_roll(1, 5) {
-                            self.mult += 20;
-                            triggered = true;
-                        }
-                        if self.prob_roll(1, 15) {
-                            self.money += 20;
-                            triggered = true;
-                        }
+                        triggered |= self.prob_add_mult_frac(20.0, 1, 5);
+                        triggered |= self.prob_add_money(20, 1, 15);
                         if triggered {
                             self.emit(GameEvent::LuckyTriggered);
                         }
@@ -3054,6 +3334,10 @@ impl Game {
 mod tests {
     use super::*;
     use crate::card::{Suit, Value};
+    use crate::joker::{
+        Bloodstone, Bootstraps, Bull, BusinessCard, LuckyCat, Misprint, ReservedParking,
+        SockAndBuskin, SpaceJoker, TheJoker,
+    };
 
     #[test]
     fn test_real_rng_mode_matches_balatro_seed_reference() {
@@ -6714,9 +6998,17 @@ mod tests {
             .calc_score_pure_made_summary(&[card], made)
             .expect("made summary");
 
-        for evaluation in [&summary, &made_full, &made_summary] {
-            assert_eq!(evaluation.score.to_bits(), full.score.to_bits());
-            assert_eq!(evaluation.money_delta.to_bits(), full.money_delta.to_bits());
+        assert_eq!(made_full.score.to_bits(), full.score.to_bits());
+        assert_eq!(made_full.money_delta.to_bits(), full.money_delta.to_bits());
+        assert_eq!(made_full.min_score, full.min_score);
+        assert_eq!(made_full.max_score, full.max_score);
+        assert_eq!(made_full.triggers, full.triggers);
+
+        for evaluation in [&summary, &made_summary] {
+            // Ranking summary may differ by the final score floor, but bounds
+            // and money remain exact.
+            assert!((evaluation.score - full.score).abs() < 1.0);
+            assert!((evaluation.money_delta - full.money_delta).abs() < 1e-9);
             assert_eq!(evaluation.min_score, full.min_score);
             assert_eq!(evaluation.max_score, full.max_score);
             assert_eq!(evaluation.triggers, full.triggers);
@@ -6725,6 +7017,255 @@ mod tests {
         assert_eq!(full.jokers_after.len(), game.jokers.len());
         assert!(summary.jokers_after.is_empty());
         assert!(made_summary.jokers_after.is_empty());
+    }
+
+    fn pure_game(hand: Vec<Card>, jokers: Vec<Jokers>) -> Game {
+        let mut game = Game::default();
+        game.stage = Stage::Blind(Blind::Small);
+        game.blind = Some(Blind::Small);
+        game.available = Available::from_cards(hand.iter().map(|card| (*card, false)).collect());
+        for (index, joker) in jokers.into_iter().enumerate() {
+            let mut joker = joker;
+            joker.set_instance_id(index + 1);
+            game.jokers.push(joker);
+        }
+        game.register_jokers();
+        game
+    }
+
+    fn lucky(value: Value, suit: Suit) -> Card {
+        let mut card = Card::new(value, suit);
+        card.enhancement = Some(Enhancement::Lucky);
+        card
+    }
+
+    fn assert_fast_matches_exact(game: &Game, played: &[Card], label: &str) {
+        let mut fast = game.clone();
+        fast.fast_prob_scoring = true;
+        let mut exact = game.clone();
+        exact.fast_prob_scoring = false;
+
+        let fast_eval = fast
+            .calc_score_pure_summary(played)
+            .expect("fast evaluation");
+        let exact_eval = exact.calc_score_pure(played).expect("exact evaluation");
+
+        eprintln!(
+            "{label}: fast score={} money={} triggers={} min={} max={} | exact score={} money={} triggers={} min={} max={}",
+            fast_eval.score,
+            fast_eval.money_delta,
+            fast_eval.triggers,
+            fast_eval.min_score,
+            fast_eval.max_score,
+            exact_eval.score,
+            exact_eval.money_delta,
+            exact_eval.triggers,
+            exact_eval.min_score,
+            exact_eval.max_score
+        );
+        // The final client score is floored after the last multiplier, so a
+        // one-pass expected score can differ from the average of the floored
+        // outcomes by less than one point. Min/max and money stay exact.
+        assert!(
+            (fast_eval.score - exact_eval.score).abs() < 1.0,
+            "{label}: score {} vs {}",
+            fast_eval.score,
+            exact_eval.score
+        );
+        assert!(
+            (fast_eval.money_delta - exact_eval.money_delta).abs() < 1e-9,
+            "money {} vs {}",
+            fast_eval.money_delta,
+            exact_eval.money_delta
+        );
+        assert_eq!(fast_eval.min_score, exact_eval.min_score);
+        assert_eq!(fast_eval.max_score, exact_eval.max_score);
+        assert_eq!(fast_eval.triggers, exact_eval.triggers);
+        assert_eq!(fast_eval.exact, exact_eval.exact);
+    }
+
+    fn expected_path_is_some(game: &Game, played: &[Card]) -> bool {
+        let made = SelectHand::new(played.to_vec())
+            .best_hand_with_rules(game.hand_rules())
+            .expect("made hand");
+        game.calc_score_pure_expected(played, &made, false)
+            .is_some()
+    }
+
+    #[test]
+    fn expected_scoring_matches_exact_for_independent_probabilities() {
+        // Two Lucky face cards, retriggered by Sock and Buskin.
+        let hand = vec![
+            lucky(Value::King, Suit::Heart),
+            lucky(Value::King, Suit::Diamond),
+            Card::new(Value::Queen, Suit::Club),
+            Card::new(Value::Nine, Suit::Diamond),
+            Card::new(Value::Four, Suit::Spade),
+        ];
+        let game = pure_game(
+            hand.clone(),
+            vec![Jokers::SockAndBuskin(SockAndBuskin::default())],
+        );
+        assert_fast_matches_exact(&game, &hand[..2], "lucky_sock");
+        assert!(expected_path_is_some(&game, &hand[..2]));
+
+        // Bloodstone (multiplicative) plus Misprint (uniform range) on a flush.
+        let hand = vec![
+            Card::new(Value::Ace, Suit::Heart),
+            Card::new(Value::King, Suit::Heart),
+            Card::new(Value::Queen, Suit::Heart),
+            Card::new(Value::Jack, Suit::Heart),
+            Card::new(Value::Nine, Suit::Heart),
+        ];
+        let game = pure_game(
+            hand.clone(),
+            vec![
+                Jokers::Bloodstone(Bloodstone::default()),
+                Jokers::Misprint(Misprint::default()),
+            ],
+        );
+        let bloodstone = pure_game(
+            hand.clone(),
+            vec![Jokers::Bloodstone(Bloodstone::default())],
+        );
+        assert_fast_matches_exact(&bloodstone, &hand, "bloodstone_only");
+        assert!(expected_path_is_some(&bloodstone, &hand));
+
+        let misprint = pure_game(hand.clone(), vec![Jokers::Misprint(Misprint::default())]);
+        assert_fast_matches_exact(&misprint, &hand, "misprint_only");
+        assert!(expected_path_is_some(&misprint, &hand));
+
+        assert_fast_matches_exact(&game, &hand, "bloodstone_misprint");
+        assert!(expected_path_is_some(&game, &hand));
+
+        // Business Card money and Reserved Parking held-face money.
+        let hand = vec![
+            Card::new(Value::King, Suit::Spade),
+            Card::new(Value::Queen, Suit::Spade),
+            Card::new(Value::Jack, Suit::Spade),
+            Card::new(Value::Ten, Suit::Spade),
+            Card::new(Value::Nine, Suit::Spade),
+            Card::new(Value::Ace, Suit::Heart),
+            Card::new(Value::King, Suit::Heart),
+        ];
+        let game = pure_game(
+            hand.clone(),
+            vec![
+                Jokers::BusinessCard(BusinessCard::default()),
+                Jokers::ReservedParking(ReservedParking::default()),
+            ],
+        );
+        assert_fast_matches_exact(&game, &hand[..5], "business_reserved");
+        assert!(expected_path_is_some(&game, &hand[..5]));
+
+        // Lucky mult/money, Bloodstone, and Misprint together.
+        let hand = vec![
+            lucky(Value::King, Suit::Heart),
+            lucky(Value::King, Suit::Diamond),
+            Card::new(Value::Queen, Suit::Heart),
+            Card::new(Value::Nine, Suit::Heart),
+            Card::new(Value::Four, Suit::Heart),
+        ];
+        let game = pure_game(
+            hand.clone(),
+            vec![
+                Jokers::Bloodstone(Bloodstone::default()),
+                Jokers::Misprint(Misprint::default()),
+            ],
+        );
+        assert_fast_matches_exact(&game, &hand[..2], "lucky_bloodstone_misprint");
+        assert!(expected_path_is_some(&game, &hand[..2]));
+    }
+
+    #[test]
+    fn full_evaluation_stays_exact_when_fast_scoring_is_enabled() {
+        let hand = vec![
+            lucky(Value::King, Suit::Heart),
+            lucky(Value::King, Suit::Diamond),
+            Card::new(Value::Seven, Suit::Club),
+        ];
+        let game = pure_game(
+            hand.clone(),
+            vec![Jokers::Bloodstone(Bloodstone::default())],
+        );
+        let fast = game.calc_score_pure(&hand[..2]).expect("fast flag full");
+        let mut exact_game = game.clone();
+        exact_game.fast_prob_scoring = false;
+        let exact = exact_game.calc_score_pure(&hand[..2]).expect("exact full");
+        assert_eq!(fast.score.to_bits(), exact.score.to_bits());
+        assert_eq!(fast.money_delta.to_bits(), exact.money_delta.to_bits());
+        assert_eq!(fast.min_score, exact.min_score);
+        assert_eq!(fast.max_score, exact.max_score);
+        assert_eq!(fast.triggers, exact.triggers);
+    }
+
+    #[test]
+    fn expected_scoring_matches_exact_for_deterministic_hands() {
+        let hand = vec![
+            Card::new(Value::King, Suit::Heart),
+            Card::new(Value::King, Suit::Diamond),
+            Card::new(Value::Seven, Suit::Club),
+        ];
+        let game = pure_game(hand.clone(), vec![Jokers::TheJoker(TheJoker::default())]);
+        assert_fast_matches_exact(&game, &hand[..2], "deterministic");
+        assert!(expected_path_is_some(&game, &hand[..2]));
+    }
+
+    #[test]
+    fn expected_scoring_falls_back_for_correlated_effects() {
+        // Lucky Cat reacts to Lucky triggers; its x_mult is correlated with the
+        // Lucky +20 Mult roll.
+        let hand = vec![
+            lucky(Value::King, Suit::Heart),
+            lucky(Value::King, Suit::Diamond),
+            Card::new(Value::Seven, Suit::Club),
+        ];
+        let game = pure_game(
+            hand.clone(),
+            vec![
+                Jokers::LuckyCat(LuckyCat::default()),
+                Jokers::SockAndBuskin(SockAndBuskin::default()),
+            ],
+        );
+        assert!(!expected_path_is_some(&game, &hand[..2]));
+        assert_fast_matches_exact(&game, &hand[..2], "fallback");
+
+        // Space Joker upgrades the hand level probabilistically.
+        let game = pure_game(
+            hand.clone(),
+            vec![Jokers::SpaceJoker(SpaceJoker::default())],
+        );
+        assert!(!expected_path_is_some(&game, &hand[..2]));
+        assert_fast_matches_exact(&game, &hand[..2], "fallback");
+
+        // Bull turns probabilistic money into score.
+        let face_cards = vec![
+            Card::new(Value::King, Suit::Spade),
+            Card::new(Value::Queen, Suit::Spade),
+            Card::new(Value::Jack, Suit::Spade),
+            Card::new(Value::Ten, Suit::Spade),
+            Card::new(Value::Nine, Suit::Spade),
+        ];
+        let game = pure_game(
+            face_cards.clone(),
+            vec![
+                Jokers::BusinessCard(BusinessCard::default()),
+                Jokers::Bull(Bull::default()),
+            ],
+        );
+        assert!(!expected_path_is_some(&game, &face_cards));
+        assert_fast_matches_exact(&game, &face_cards, "fallback_bull");
+
+        // Bootstraps has the same integer-money interaction.
+        let game = pure_game(
+            hand.clone(),
+            vec![
+                Jokers::LuckyCat(LuckyCat::default()),
+                Jokers::Bootstraps(Bootstraps::default()),
+            ],
+        );
+        assert!(!expected_path_is_some(&game, &hand[..2]));
+        assert_fast_matches_exact(&game, &hand[..2], "fallback");
     }
 
     #[test]

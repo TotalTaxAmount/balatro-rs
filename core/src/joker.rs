@@ -392,8 +392,8 @@ impl JokerEffects for Jokers {
             }
             Self::BusinessCard(_) => {
                 fn apply(g: &mut Game, card: Card) {
-                    if g.is_face_card(&card) && g.prob_roll(1, 2) {
-                        g.money += 2;
+                    if g.is_face_card(&card) {
+                        g.prob_add_money(2, 1, 2);
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -473,8 +473,8 @@ impl JokerEffects for Jokers {
             Self::ReservedParking(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
                     for card in g.non_debuffed(g.available.not_selected().iter()) {
-                        if g.is_face_card(&card) && g.prob_roll(1, 2) {
-                            g.money += 1;
+                        if g.is_face_card(&card) {
+                            g.prob_add_money(1, 1, 2);
                         }
                     }
                 }
@@ -538,8 +538,8 @@ impl JokerEffects for Jokers {
             }
             Self::Bloodstone(_) => {
                 fn apply(g: &mut Game, card: Card) {
-                    if g.matches_suit(&card, Suit::Heart) && g.prob_roll(1, 2) {
-                        g.multiply_mult(1.5);
+                    if g.matches_suit(&card, Suit::Heart) {
+                        g.prob_multiply(1.5, 1, 2);
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -1010,8 +1010,7 @@ impl JokerEffects for Jokers {
             }
             Self::Misprint(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
-                    let value = g.random_range(0.0, 23.0);
-                    g.add_mult_frac(value);
+                    g.prob_add_range(0.0, 23.0);
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -1945,7 +1944,7 @@ impl JokerEffects for Jokers {
                         .find(|j| j.instance_id() == id)
                         .map(|j| j.state().aux.max(1.0) as u32)
                         .unwrap_or(4);
-                    if g.prob_roll(1, odds) {
+                    if g.prob_note(1, odds) {
                         g.add_random_tarot();
                     }
                 };
