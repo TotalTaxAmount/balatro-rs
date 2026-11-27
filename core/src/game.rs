@@ -186,9 +186,6 @@ pub struct Game {
     pub(crate) consecutive_hands_without_face_card: usize,
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) consecutive_hands_not_most_played_type: usize,
-    // cards removed via the Discard action only (not played cards)
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub(crate) discarded_this_round: Vec<Card>,
     // run total of cards discarded (Discard action only), never reset.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) total_cards_discarded: usize,
@@ -371,7 +368,6 @@ impl Game {
             last_hand_rank: None,
             consecutive_hands_without_face_card: 0,
             consecutive_hands_not_most_played_type: 0,
-            discarded_this_round: Vec::new(),
             total_cards_discarded: 0,
             boss_disabled_by_luchador: false,
             boss_triggered_this_hand: false,
@@ -603,7 +599,6 @@ impl Game {
         self.hand_ranks_played_this_round.clear();
         self.eye_hands = None;
         self.last_hand_rank = None;
-        self.discarded_this_round.clear();
         self.hands_played_this_round = 0;
         self.boss_disabled_by_luchador = false;
         self.mouth_only_hand = None;
@@ -786,7 +781,6 @@ impl Game {
         self.discards_remaining -= 1;
         let discarded = self.available.selected();
         self.discarded.extend(discarded.iter().copied());
-        self.discarded_this_round.extend(discarded.iter().copied());
         self.total_cards_discarded += discarded.len();
         let removed = self.available.remove_selected();
 
@@ -2231,10 +2225,6 @@ impl Game {
         self.consecutive_hands_not_most_played_type = count;
     }
 
-    pub fn set_discarded_this_round(&mut self, cards: Vec<Card>) {
-        self.discarded_this_round = cards;
-    }
-
     pub fn set_total_cards_discarded(&mut self, count: usize) {
         self.total_cards_discarded = count;
     }
@@ -3558,7 +3548,7 @@ mod tests {
     }
 
     #[test]
-    fn test_discarded_this_round_tracking() {
+    fn test_discard_tracking() {
         let mut g = Game::default();
         g.start();
         g.stage = Stage::Blind(Blind::Small);
@@ -3573,9 +3563,7 @@ mod tests {
         g.select_card(discarded_card).expect("can select");
         g.discard_selected().expect("can discard");
 
-        // only the discarded card is tracked, not the played one
-        assert_eq!(g.discarded_this_round.len(), 1);
-        assert_eq!(g.discarded_this_round[0].id, discarded_card.id);
+        // only the discarded card is counted, not the played one
         assert_eq!(g.total_cards_discarded, 1);
 
         // `discarded` (the deck-recycling pile) still has both - untouched
@@ -3583,8 +3571,7 @@ mod tests {
         assert!(g.discarded.iter().any(|c| c.id == discarded_card.id));
 
         g.clear_blind();
-        // per-round tracking resets, run total does not
-        assert!(g.discarded_this_round.is_empty());
+        // the run total does not reset
         assert_eq!(g.total_cards_discarded, 1);
     }
 

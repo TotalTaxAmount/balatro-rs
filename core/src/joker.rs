@@ -282,19 +282,26 @@ impl JokerEffects for Jokers {
             Self::Obelisk(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     // RoyalFlush shares Planetarium storage with
-                    // StraightFlush, normalize this
-                    let played_rank = if hand.rank == HandRank::RoyalFlush {
-                        HandRank::StraightFlush
-                    } else {
-                        hand.rank
-                    };
-                    if played_rank == g.most_played_hand_rank() {
-                        g.consecutive_hands_not_most_played_type = 0;
-                    } else {
+                    // StraightFlush, so `scoring_rank` normalizes it.
+                    let played_rank = hand.rank.scoring_rank();
+                    // The client resets only when the played type is now the
+                    // *strict* most-played type: it resets unless some other
+                    // visible type has `played >= played_rank`. Invisible
+                    // types always have zero plays, so comparing play counts
+                    // over every rank is equivalent.
+                    let played = g.planetarium.level(played_rank).plays;
+                    let others_max = HandRank::iter()
+                        .filter(|rank| rank.scoring_rank() != played_rank)
+                        .map(|rank| g.planetarium.level(rank).plays)
+                        .max()
+                        .unwrap_or(0);
+                    if others_max >= played {
                         g.consecutive_hands_not_most_played_type += 1;
                         g.add_mult_frac(
                             g.mult_value() * 0.2 * g.consecutive_hands_not_most_played_type as f64,
                         );
+                    } else {
+                        g.consecutive_hands_not_most_played_type = 0;
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -795,16 +802,53 @@ impl JokerEffects for Jokers {
                     Effects::OnEvent(Arc::new(Mutex::new(lose))),
                 ]
             }
-            Self::HitTheRoad(_) => {
-                fn apply(g: &mut Game, _hand: MadeHand) {
+            Self::HitTheRoad(hit) => {
+                // `counter` is the number of Jacks discarded this round. It is
+                // normally advanced by the `Discard` events below, but a live
+                // game seeds it from the client's current `x_mult` so that
+                // imported state scores correctly without replaying the round.
+                let id = hit.instance_id;
+                let gain = move |g: &mut Game, event: GameEvent| {
+                    let GameEvent::Discard { discarded, .. } = event else {
+                        return;
+                    };
                     let jacks = g
-                        .non_debuffed(g.discarded_this_round.iter())
+                        .non_debuffed(discarded.iter())
                         .iter()
                         .filter(|c| c.value == Value::Jack)
                         .count();
-                    g.add_mult_frac(g.mult_value() * 0.5 * jacks as f64);
-                }
-                vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
+                    if jacks == 0 {
+                        return;
+                    }
+                    if let Some(state) = g.joker_state_mut(id) {
+                        state.counter += jacks as f32;
+                    }
+                };
+                let score = move |g: &mut Game, _hand: MadeHand| {
+                    let jacks = g
+                        .jokers
+                        .iter()
+                        .find(|j| j.instance_id() == id)
+                        .map(|j| j.state().counter.max(0.0))
+                        .unwrap_or(0.0);
+                    let x_mult = 1.0 + 0.5 * jacks as f64;
+                    if x_mult > 1.0 {
+                        g.multiply_mult(x_mult);
+                    }
+                };
+                let reset = move |g: &mut Game, event: GameEvent| {
+                    if !matches!(event, GameEvent::RoundEnd) {
+                        return;
+                    }
+                    if let Some(state) = g.joker_state_mut(id) {
+                        state.counter = 0.0;
+                    }
+                };
+                vec![
+                    Effects::OnScore(Arc::new(Mutex::new(score))),
+                    Effects::OnEvent(Arc::new(Mutex::new(gain))),
+                    Effects::OnEvent(Arc::new(Mutex::new(reset))),
+                ]
             }
             Self::Yorick(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
@@ -4966,6 +5010,60 @@ mod tests {
     }
 
     #[test]
+    fn test_obelisk_resets_on_first_play_of_a_type() {
+        // The client compares against the *incremented* play count and only
+        // resets when the played type is the strict most-played. The first
+        // play of High Card in a run (count 1 vs 0 everywhere else) therefore
+        // resets an imported streak instead of scoring its X Mult.
+        let ace_hand = SelectHand::new(vec![Card::new(Value::Ace, Suit::Heart)])
+            .best_hand()
+            .unwrap();
+        let mut g = Game {
+            stage: Stage::Blind(Blind::Small),
+            jokers: vec![Jokers::Obelisk(Obelisk::default())],
+            ..Default::default()
+        };
+        g.register_jokers();
+        g.set_consecutive_hands_not_most_played_type(3);
+
+        // No multiplier: (5 + 11) * 1 = 16.
+        assert_eq!(g.calc_score(ace_hand), 16);
+        assert_eq!(g.consecutive_hands_not_most_played_type, 0);
+    }
+
+    #[test]
+    fn test_obelisk_gains_when_tied_with_another_played_type() {
+        // Pair and High Card both at one play: no other visible type has
+        // strictly more, so the client gains X0.2 rather than resetting.
+        let pair = SelectHand::new(vec![
+            Card::new(Value::Ace, Suit::Heart),
+            Card::new(Value::Ace, Suit::Spade),
+        ])
+        .best_hand()
+        .unwrap();
+        let mut g = Game {
+            stage: Stage::Blind(Blind::Small),
+            ..Default::default()
+        };
+        g.calc_score(pair);
+
+        g.money += 1000;
+        g.stage = Stage::Shop();
+        let j = Jokers::Obelisk(Obelisk::default());
+        g.shop.jokers.push(j.clone());
+        g.buy_joker(j).unwrap();
+        g.stage = Stage::Blind(Blind::Small);
+
+        let king_high = SelectHand::new(vec![Card::new(Value::King, Suit::Heart)])
+            .best_hand()
+            .unwrap();
+        // High Card ties Pair at 1 play -> streak 0 -> 1:
+        // (5 + 10) * (1 + 0.2) = 18.
+        assert_eq!(g.calc_score(king_high), 18);
+        assert_eq!(g.consecutive_hands_not_most_played_type, 1);
+    }
+
+    #[test]
     fn test_wee_joker_accumulates_chips_per_scored_two() {
         let two = Card::new(Value::Two, Suit::Heart);
         let two_hand = SelectHand::new(vec![two]).best_hand().unwrap(); // HighCard, one 2
@@ -5119,10 +5217,10 @@ mod tests {
 
         // play a hand containing a Jack first - it lands in `g.discarded`
         // (the deck-recycling pile) but must NOT count toward HitTheRoad's
-        // bonus, which is scoped to `discarded_this_round` (Discard-action
-        // cards only). If the joker's filter ever regressed to reading
-        // `g.discarded` instead, this Jack would wrongly inflate the count
-        // and the very next assertion would fail.
+        // bonus, which only counts cards removed by the Discard action. If
+        // the joker's counter ever regressed to reading `g.discarded`
+        // instead, this Jack would wrongly inflate the count and the very
+        // next assertion would fail.
         let played_jack = Card::new(Value::Jack, Suit::Diamond);
         g.available.extend(vec![played_jack]);
         g.select_card(played_jack).unwrap();
@@ -5143,6 +5241,33 @@ mod tests {
         // 2 jacks discarded across 2 separate discards this round: bonus = 1 * 0.5 * 2 = 1
         // mult = 1 + 1 = 2; score = 16 * 2 = 32
         assert_eq!(g.calc_score(ace_hand), 32);
+    }
+
+    #[test]
+    fn test_hit_the_road_imported_counter_and_round_end_reset() {
+        let ace_hand = SelectHand::new(vec![Card::new(Value::Ace, Suit::Heart)])
+            .best_hand()
+            .unwrap();
+
+        let mut g = Game {
+            stage: Stage::Blind(Blind::Small),
+            ..Default::default()
+        };
+        let mut j = Jokers::HitTheRoad(HitTheRoad::default());
+        j.set_instance_id(1);
+        g.jokers = vec![j];
+        g.register_jokers();
+
+        // A live game seeds the per-instance counter from the client's
+        // current x_mult without replaying the round.
+        g.joker_state_mut(1).unwrap().counter = 3.0;
+        // 3 Jacks -> x_mult = 1 + 0.5 * 3 = 2.5; score = 16 * 2.5 = 40
+        assert_eq!(g.calc_score(ace_hand.clone()), 40);
+
+        // Balatro resets Hit the Road at end of round; so does the simulator.
+        g.emit(GameEvent::RoundEnd);
+        assert_eq!(g.joker_state_mut(1).unwrap().counter, 0.0);
+        assert_eq!(g.calc_score(ace_hand), 16);
     }
 
     #[test]
@@ -5197,11 +5322,10 @@ mod tests {
         g.joker_state_mut(1).unwrap().selector = Some(SelectorValue::Suit(Suit::Heart));
 
         // play a Heart first - it lands in `g.discarded` (deck-recycling
-        // pile) but must NOT count toward Castle's bonus, which is scoped
-        // to `discarded_this_round` (Discard-action cards only). If the
-        // joker's filter ever regressed to reading `g.discarded` instead,
-        // this Heart would wrongly inflate the count and the assertion
-        // below would fail.
+        // pile) but must NOT count toward Castle's bonus, which is only
+        // advanced by the Discard action. If the joker's filter ever
+        // regressed to reading `g.discarded` instead, this Heart would
+        // wrongly inflate the count and the assertion below would fail.
         let played_heart = Card::new(Value::Five, Suit::Heart);
         g.available.extend(vec![played_heart]);
         g.select_card(played_heart).unwrap();
