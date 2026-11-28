@@ -1900,9 +1900,12 @@ impl Game {
         self.first_face_id = None;
 
         // The Mouth and The Eye debuff an entire hand: no hand level, cards,
-        // jokers, or editions score. The play still counts as a played hand
-        // and Matador still pays out.
-        if self.hand_debuffs(hand.rank) {
+        // jokers, or editions score. The Psychic debuffs the same way when
+        // fewer than five cards are played. The play still counts as a played
+        // hand and Matador still pays out.
+        let full_hand_debuff = self.hand_debuffs(hand.rank)
+            || (self.active_boss() == Some(BossBlind::Psychic) && hand.all.len() < 5);
+        if full_hand_debuff {
             self.boss_triggered_this_hand = true;
             self.planetarium.play(hand.rank);
             self.hand_ranks_played_this_round
@@ -1932,19 +1935,17 @@ impl Game {
             self.boss_triggered_this_hand = true;
         }
         let level = self.planetarium.play(hand.rank);
-        let (level_chips, level_mult) =
-            if self.active_boss() == Some(BossBlind::Psychic) && hand.all.len() < 5 {
-                // The Psychic zeroes the hand's base chips/mult when fewer than
-                // five cards are played. Card and joker contributions still
-                // resolve, which is why a Mult card can still score.
-                self.boss_triggered_this_hand = true;
-                (0, 0)
-            } else if self.active_boss() == Some(BossBlind::Flint) {
-                self.boss_triggered_this_hand = true;
-                (level.chips / 2, level.mult / 2)
-            } else {
-                (level.chips, level.mult)
-            };
+        let (level_chips, level_mult) = if self.active_boss() == Some(BossBlind::Flint) {
+            // Client (blind.lua): max(floor(mult/2 + 0.5), 1) and
+            // max(floor(chips/2 + 0.5), 0). Integer form is exact here.
+            self.boss_triggered_this_hand = true;
+            (
+                ((level.chips + 1) / 2).max(0),
+                ((level.mult + 1) / 2).max(1),
+            )
+        } else {
+            (level.chips, level.mult)
+        };
         self.chips += level_chips;
         self.mult += level_mult;
         self.record_step(
@@ -3006,6 +3007,12 @@ impl Game {
         // has to count for the round it was bought for.
         self.plays = self.plays_per_round();
         self.discards_remaining = self.discards_per_round();
+        // The Needle cancels the round's hand total down to a single play.
+        // `plays_per_round` keeps the modifier-adjusted value for the rest of
+        // the engine; the client only zeroes the round's own counter.
+        if self.active_boss() == Some(BossBlind::Needle) {
+            self.plays = 1;
+        }
         // The Water zeroes the client's discards_left at blind start.
         if self.active_boss() == Some(BossBlind::Water) {
             self.discards_remaining = 0;
@@ -4441,6 +4448,42 @@ mod tests {
     }
 
     #[test]
+    fn test_needle_boss_starts_with_one_play_and_restores_on_clear() {
+        let mut g = Game::default();
+        g.start();
+        let normal = g.plays_per_round();
+        assert!(normal > 1);
+
+        g.current_boss = Some(BossBlind::Needle);
+        g.blind = Some(Blind::Big);
+        g.stage = Stage::PreBlind();
+        g.select_blind(Blind::Boss).expect("boss blind");
+
+        assert_eq!(g.plays, 1);
+        // The round modifier is local to the blind, not a global change.
+        assert_eq!(g.plays_per_round(), normal);
+
+        g.clear_blind();
+        assert_eq!(g.plays, normal);
+    }
+
+    #[test]
+    fn test_needle_boss_disabled_keeps_normal_plays() {
+        let mut g = Game::default();
+        g.start();
+        let normal = g.plays_per_round();
+
+        g.current_boss = Some(BossBlind::Needle);
+        g.blind = Some(Blind::Big);
+        g.stage = Stage::PreBlind();
+        g.boss_disabled_by_luchador = true;
+        g.select_blind(Blind::Boss).expect("boss blind");
+
+        assert_eq!(g.active_boss(), None);
+        assert_eq!(g.plays, normal);
+    }
+
+    #[test]
     fn test_required_score_default_boss_multiplier_for_other_bosses() {
         let g = Game {
             current_boss: Some(BossBlind::Club),
@@ -4478,7 +4521,7 @@ mod tests {
     // --- Group C: hand-level chip/mult halving (Flint) ---
 
     #[test]
-    fn test_flint_boss_halves_pair_base_chips_and_mult() {
+    fn test_flint_boss_rounds_pair_base_chips_and_mult() {
         let mut g = Game {
             current_boss: Some(BossBlind::Flint),
             blind: Some(Blind::Boss),
@@ -4487,13 +4530,13 @@ mod tests {
         let king1 = Card::new(Value::King, Suit::Heart);
         let king2 = Card::new(Value::King, Suit::Diamond);
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
-        // OnePair level 1: (10, 2) halved to (5, 1). Cards unaffected: +20 chips.
-        // (5 + 20) * 1 = 25.
+        // OnePair level 1: (10, 2) -> floor(10/2 + 0.5)=5, floor(2/2 + 0.5)=1.
+        // Cards unaffected: +20 chips. (5 + 20) * 1 = 25.
         assert_eq!(g.calc_score(hand), 25);
     }
 
     #[test]
-    fn test_flint_boss_zeroes_score_when_mult_floors_to_zero() {
+    fn test_flint_boss_level_one_high_card_rounds_up() {
         let mut g = Game {
             current_boss: Some(BossBlind::Flint),
             blind: Some(Blind::Boss),
@@ -4501,10 +4544,27 @@ mod tests {
         };
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        // HighCard level 1: (5, 1) halved via integer division to (2, 0).
-        // mult 0 zeroes the whole score regardless of chips - unconfirmed
-        // against real Balatro's exact rounding, worth a real-game check.
-        assert_eq!(g.calc_score(hand), 0);
+        // HighCard level 1: (5, 1) -> client formula yields (3, 1), not (2, 0).
+        // Ace contributes 11 chips: (3 + 11) * 1 = 14.
+        assert_eq!(g.calc_score(hand), 14);
+    }
+
+    #[test]
+    fn test_flint_boss_mult_rounds_up() {
+        let mut g = Game {
+            current_boss: Some(BossBlind::Flint),
+            blind: Some(Blind::Boss),
+            ..Default::default()
+        };
+        let hand = card_list(&[
+            (Value::King, Suit::Heart),
+            (Value::King, Suit::Diamond),
+            (Value::King, Suit::Club),
+        ]);
+        let hand = SelectHand::new(hand).best_hand().unwrap();
+        // ThreeOfAKind level 1: (30, 3) -> (15, 2) (mult 1.5 rounds up).
+        // Cards add 30 chips: (15 + 30) * 2 = 90.
+        assert_eq!(g.calc_score(hand), 90);
     }
 
     #[test]
@@ -4520,7 +4580,7 @@ mod tests {
         assert!(g.boss_triggered_this_hand);
     }
 
-    // --- The Psychic: fewer than five played cards score no base ---
+    // --- The Psychic: fewer than five played cards debuff the whole hand ---
 
     #[test]
     fn test_psychic_boss_zeroes_base_for_four_card_play() {
@@ -4561,7 +4621,7 @@ mod tests {
     }
 
     #[test]
-    fn test_psychic_boss_keeps_card_and_joker_contributions() {
+    fn test_psychic_boss_debuffs_card_enhancements_and_editions() {
         let mut g = Game {
             current_boss: Some(BossBlind::Psychic),
             blind: Some(Blind::Boss),
@@ -4577,9 +4637,71 @@ mod tests {
         ])
         .best_hand()
         .unwrap();
-        // Base is zeroed, but the scored King still gives 10 chips and the
-        // Mult enhancement +4 Mult.
-        assert_eq!(g.calc_score(hand), 40);
+        // The whole hand is debuffed: the Mult King contributes nothing.
+        assert_eq!(g.calc_score(hand), 0);
+        assert!(g.boss_triggered_this_hand);
+    }
+
+    #[test]
+    fn test_psychic_boss_four_card_play_counts_hand_type() {
+        let mut g = Game {
+            current_boss: Some(BossBlind::Psychic),
+            blind: Some(Blind::Boss),
+            ..Default::default()
+        };
+        let hand = SelectHand::new(vec![
+            Card::new(Value::King, Suit::Heart),
+            Card::new(Value::Two, Suit::Club),
+            Card::new(Value::Seven, Suit::Spade),
+            Card::new(Value::Nine, Suit::Diamond),
+        ])
+        .best_hand()
+        .unwrap();
+        g.calc_score(hand);
+        assert!(g.hand_ranks_played_this_round.contains(&HandRank::HighCard));
+    }
+
+    #[test]
+    fn test_pure_scorer_agrees_with_calc_score_for_flint_needle_psychic() {
+        let flint_cards = vec![Card::new(Value::Ace, Suit::Heart)];
+        let psychic_four = card_list(&[
+            (Value::King, Suit::Heart),
+            (Value::Two, Suit::Club),
+            (Value::Seven, Suit::Spade),
+            (Value::Nine, Suit::Diamond),
+        ]);
+        let psychic_five = card_list(&[
+            (Value::King, Suit::Heart),
+            (Value::Two, Suit::Club),
+            (Value::Seven, Suit::Spade),
+            (Value::Nine, Suit::Diamond),
+            (Value::Four, Suit::Club),
+        ]);
+        let needle_cards = card_list(&[
+            (Value::King, Suit::Heart),
+            (Value::Two, Suit::Club),
+            (Value::Seven, Suit::Spade),
+            (Value::Nine, Suit::Diamond),
+            (Value::Four, Suit::Club),
+        ]);
+
+        for (boss, cards) in [
+            (BossBlind::Flint, flint_cards),
+            (BossBlind::Psychic, psychic_four),
+            (BossBlind::Psychic, psychic_five),
+            (BossBlind::Needle, needle_cards),
+        ] {
+            let mut g = Game {
+                current_boss: Some(boss),
+                blind: Some(Blind::Boss),
+                available: Available::from_cards(cards.iter().map(|card| (*card, false)).collect()),
+                ..Default::default()
+            };
+            let made = SelectHand::new(cards.clone()).best_hand().unwrap();
+            let pure = g.calc_score_pure(&cards).expect("legal play").score as usize;
+            let exact = g.calc_score(made);
+            assert_eq!(pure, exact, "pure scorer disagreed for {boss:?}");
+        }
     }
 
     // --- The Mouth: only the first hand type may be played ---
