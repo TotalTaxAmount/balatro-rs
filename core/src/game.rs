@@ -192,6 +192,10 @@ pub struct Game {
     // set when Luchador is sold, disables the current Boss Blind's effect
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) boss_disabled_by_luchador: bool,
+    // set when a Joker is sold with Verdant Leaf active (or another sale-based
+    // Boss Blind disable), without claiming Luchador was the cause.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) boss_disabled_by_sale: bool,
     // set when a boss's ability actually triggered (Matador's trigger condition).
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) boss_triggered_this_hand: bool,
@@ -199,6 +203,10 @@ pub struct Game {
     /// the first play; afterwards any other type scores nothing.
     #[cfg_attr(feature = "serde", serde(default))]
     pub mouth_only_hand: Option<HandRank>,
+    /// The Ox's target: the most-played hand snapshot taken when the Boss
+    /// blind was selected, before this round's hands are played.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub boss_start_most_played_hand: Option<HandRank>,
     /// Cards explicitly debuffed by the client (The Pillar's previously
     /// played cards, modded bosses, etc.), keyed by card id.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -209,6 +217,14 @@ pub struct Game {
     /// its abilities are inert.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) debuffed_jokers: HashSet<usize>,
+    /// Card ids played during the current ante across Small/Big/Boss.
+    /// Scaffolding for The Pillar; populated unconditionally.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) played_this_ante: HashSet<usize>,
+    /// Card id forced to stay selected each hand (Cerulean Bell). Not enforced
+    /// yet; scaffolding only.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub forced_card_id: Option<usize>,
 
     // --- Run statistics / lifecycle tracking ---
     #[cfg_attr(feature = "serde", serde(default))]
@@ -376,10 +392,14 @@ impl Game {
             consecutive_hands_not_most_played_type: 0,
             total_cards_discarded: 0,
             boss_disabled_by_luchador: false,
+            boss_disabled_by_sale: false,
             boss_triggered_this_hand: false,
             mouth_only_hand: None,
+            boss_start_most_played_hand: None,
             debuffed_cards: HashSet::new(),
             debuffed_jokers: HashSet::new(),
+            played_this_ante: HashSet::new(),
+            forced_card_id: None,
             total_hands_played: 0,
             hands_played_this_round: 0,
             skips: 0,
@@ -616,6 +636,9 @@ impl Game {
         self.last_hand_rank = None;
         self.hands_played_this_round = 0;
         self.boss_disabled_by_luchador = false;
+        self.boss_disabled_by_sale = false;
+        self.boss_start_most_played_hand = None;
+        self.forced_card_id = None;
         self.mouth_only_hand = None;
         self.set_debuffed_jokers(HashSet::new());
         self.deck.append(&mut self.discarded);
@@ -643,7 +666,7 @@ impl Game {
         }) {
             return None;
         }
-        if self.boss_disabled_by_luchador {
+        if self.boss_disabled_by_luchador || self.boss_disabled_by_sale {
             return None;
         }
         self.current_boss
@@ -756,6 +779,11 @@ impl Game {
             self.mouth_only_hand = Some(best.rank.scoring_rank());
         }
         let scored = best.clone();
+        // Track every card played this ante for The Pillar, independent of
+        // whether that boss is currently active.
+        for card in &scored.all {
+            self.played_this_ante.insert(card.id);
+        }
         let score = self.calc_score(best);
         // The Pillar debuffs cards played earlier in the ante. Record this
         // play for subsequent hands; the current hand used the prior set.
@@ -1031,6 +1059,26 @@ impl Game {
         &self.debuffed_jokers
     }
 
+    /// Card ids played during the current ante (Small/Big/Boss).
+    pub fn played_this_ante(&self) -> &HashSet<usize> {
+        &self.played_this_ante
+    }
+
+    /// Whether Luchador was sold, disabling the current Boss Blind.
+    pub fn boss_disabled_by_luchador(&self) -> bool {
+        self.boss_disabled_by_luchador
+    }
+
+    /// Whether a sale disabled the current Boss Blind (Verdant Leaf, etc.).
+    pub fn boss_disabled_by_sale(&self) -> bool {
+        self.boss_disabled_by_sale
+    }
+
+    /// Whether the Boss Blind's ability triggered this hand.
+    pub fn boss_triggered_this_hand(&self) -> bool {
+        self.boss_triggered_this_hand
+    }
+
     /// Whether a joker's ability is disabled. Crimson Heart's choice only
     /// applies while that boss is active; Luchador/Chicot disabling the boss
     /// also stops the debuff.
@@ -1093,7 +1141,9 @@ impl Game {
             .collect()
     }
 
-    pub(crate) fn most_played_hand_rank(&self) -> HandRank {
+    /// The most frequently played hand this run (Royal Flush counts as
+    /// Straight Flush).
+    pub fn most_played_hand_rank(&self) -> HandRank {
         HandRank::iter()
             // royal flush has no storage slot of its own, its counted as straight flush
             .filter(|r| *r != HandRank::RoyalFlush)
@@ -2265,6 +2315,21 @@ impl Game {
         self.hand_ranks_played_this_round = ranks;
     }
 
+    /// Force `card_id` into the hand selection each hand (Cerulean Bell scaffolding).
+    pub fn set_forced_card_id(&mut self, card_id: usize) {
+        self.forced_card_id = Some(card_id);
+    }
+
+    /// Clear any forced card selection.
+    pub fn clear_forced_card_id(&mut self) {
+        self.forced_card_id = None;
+    }
+
+    /// Disable the active Boss Blind as a sale would (Verdant Leaf scaffolding).
+    pub fn set_boss_disabled_by_sale(&mut self, disabled: bool) {
+        self.boss_disabled_by_sale = disabled;
+    }
+
     pub fn set_debuffed_cards(&mut self, ids: HashSet<usize>) {
         self.debuffed_cards = ids;
     }
@@ -2930,12 +2995,21 @@ impl Game {
         }
         self.blind = Some(blind);
         self.stage = Stage::Blind(blind);
+        if blind == Blind::Boss {
+            // The Ox compares against the most-played type as it stood when the
+            // boss was selected, so snapshot before this round's plays.
+            self.boss_start_most_played_hand = Some(self.most_played_hand_rank());
+        }
         // Per-round resources are set here, at the start of the round, not
         // only in `clear_blind` at the end of the previous one — anything
         // bought in the shop in between (Grabber, Wasteful, Hieroglyph...)
         // has to count for the round it was bought for.
         self.plays = self.plays_per_round();
         self.discards_remaining = self.discards_per_round();
+        // The Water zeroes the client's discards_left at blind start.
+        if self.active_boss() == Some(BossBlind::Water) {
+            self.discards_remaining = 0;
+        }
         self.hands_played_this_round = 0;
         self.deal();
         self.check_out_of_cards();
@@ -3034,6 +3108,11 @@ impl Game {
                 self.blind = None;
                 self.debuffed_cards.clear();
                 self.set_debuffed_jokers(HashSet::new());
+                self.played_this_ante.clear();
+                self.boss_start_most_played_hand = None;
+                self.boss_disabled_by_luchador = false;
+                self.boss_disabled_by_sale = false;
+                self.forced_card_id = None;
                 self.draw_ante_tags();
                 self.draw_ante_boss();
             } else {
@@ -3918,6 +3997,115 @@ mod tests {
         };
         g.clear_blind();
         assert!(!g.boss_disabled_by_luchador);
+    }
+
+    #[test]
+    fn test_played_this_ante_accumulates_and_resets() {
+        let mut g = Game::default();
+        g.start();
+        g.stage = Stage::Blind(Blind::Small);
+        g.blind = Some(Blind::Small);
+        g.deal();
+
+        let first = g.available.cards()[0];
+        g.select_card(first).expect("select first");
+        g.play_selected().expect("play first");
+        let second = g.available.cards()[0];
+        g.select_card(second).expect("select second");
+        g.play_selected().expect("play second");
+
+        assert_eq!(g.played_this_ante().len(), 2);
+        assert!(g.played_this_ante().contains(&first.id));
+        assert!(g.played_this_ante().contains(&second.id));
+
+        // Same ante: clearing the blind keeps the set.
+        g.clear_blind();
+        assert_eq!(g.played_this_ante().len(), 2);
+
+        // Ante transition: clearing the Boss blind starts a fresh set.
+        g.ante_current = Ante::One;
+        g.current_boss = Some(BossBlind::Wall);
+        g.blind = Some(Blind::Boss);
+        g.stage = Stage::Blind(Blind::Boss);
+        g.score = g.required_score();
+        g.handle_score(0).expect("boss cleared");
+        assert_eq!(g.ante_current, Ante::Two);
+        assert!(g.played_this_ante().is_empty());
+    }
+
+    #[test]
+    fn test_boss_start_most_played_hand_snapshots_on_boss_select() {
+        let mut g = Game::default();
+        g.start();
+        for _ in 0..5 {
+            g.planetarium.play(HandRank::Flush);
+        }
+
+        g.select_blind(Blind::Small).expect("small blind");
+        assert_eq!(g.boss_start_most_played_hand, None);
+
+        g.blind = Some(Blind::Big);
+        g.stage = Stage::PreBlind();
+        g.select_blind(Blind::Boss).expect("boss blind");
+        assert_eq!(g.boss_start_most_played_hand, Some(HandRank::Flush));
+
+        g.clear_blind();
+        assert_eq!(g.boss_start_most_played_hand, None);
+    }
+
+    #[test]
+    fn test_forced_card_id_set_clear_and_serde() {
+        let mut g = Game::default();
+        assert_eq!(g.forced_card_id, None);
+        g.set_forced_card_id(42);
+        assert_eq!(g.forced_card_id, Some(42));
+
+        let json = g.to_json().expect("serialize");
+        let mut restored = Game::from_json(&json).expect("deserialize");
+        assert_eq!(restored.forced_card_id, Some(42));
+
+        restored.clear_forced_card_id();
+        assert_eq!(restored.forced_card_id, None);
+        restored.set_forced_card_id(7);
+        restored.clear_blind();
+        assert_eq!(restored.forced_card_id, None);
+    }
+
+    #[test]
+    fn test_boss_disabled_by_sale_returns_none_and_resets() {
+        let mut g = Game {
+            current_boss: Some(BossBlind::Club),
+            blind: Some(Blind::Boss),
+            ..Default::default()
+        };
+        assert_eq!(g.active_boss(), Some(BossBlind::Club));
+
+        g.set_boss_disabled_by_sale(true);
+        assert!(g.boss_disabled_by_sale());
+        assert_eq!(g.active_boss(), None);
+
+        g.clear_blind();
+        assert!(!g.boss_disabled_by_sale());
+        assert_eq!(g.active_boss(), Some(BossBlind::Club));
+    }
+
+    #[test]
+    fn test_water_zeroes_discards_at_blind_start_and_restores_on_clear() {
+        let mut g = Game::default();
+        g.start();
+        let normal = g.discards_per_round();
+        assert!(normal > 0);
+
+        g.current_boss = Some(BossBlind::Water);
+        g.blind = Some(Blind::Big);
+        g.stage = Stage::PreBlind();
+        g.select_blind(Blind::Boss).expect("boss blind");
+
+        assert_eq!(g.discards_remaining, 0);
+        assert_eq!(g.discards(), 0);
+
+        g.clear_blind();
+        assert_eq!(g.discards_remaining, g.discards_per_round());
     }
 
     #[test]
