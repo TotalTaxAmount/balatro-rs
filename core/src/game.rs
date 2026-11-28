@@ -610,6 +610,10 @@ impl Game {
 
         let planetarium = self.planetarium.clone();
         for card in self.available.not_selected() {
+            // Debuffed held cards neither pay Gold nor create Planets.
+            if self.is_card_debuffed(&card) {
+                continue;
+            }
             let triggers = self.trigger_count_held(&card);
             // Gold cards pay only when held at the end of the round.
             if card.enhancement == Some(Enhancement::Gold) {
@@ -1142,6 +1146,9 @@ impl Game {
             Some(BossBlind::Window) => self.matches_suit(card, Suit::Diamond),
             Some(BossBlind::Plant) => self.is_face_card(card),
             Some(BossBlind::Pillar) => self.played_this_ante.contains(&card.id),
+            // Every non-Joker card is debuffed while Verdant Leaf is active.
+            // This helper only ever sees playing cards, so no area check.
+            Some(BossBlind::VerdantLeaf) => true,
             _ => false,
         }
     }
@@ -2643,6 +2650,11 @@ impl Game {
             }
         }
         self.debuffed_jokers.remove(&sold.instance_id());
+        // Selling any Joker disables Verdant Leaf and clears its debuffs.
+        if self.active_boss() == Some(BossBlind::VerdantLeaf) {
+            self.boss_disabled_by_sale = true;
+            self.debuffed_cards.clear();
+        }
         if sold.edition() == Edition::Negative {
             self.config.joker_slots = self.config.joker_slots.saturating_sub(1);
         }
@@ -4462,6 +4474,116 @@ mod tests {
         g.score = g.required_score();
         g.handle_score(0).expect("boss cleared");
         assert!(g.played_this_ante().is_empty());
+    }
+
+    #[test]
+    fn test_verdant_leaf_debuffs_every_playing_card_not_jokers() {
+        let mut g = Game {
+            current_boss: Some(BossBlind::VerdantLeaf),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            ..Default::default()
+        };
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let king = Card::new(Value::King, Suit::Spade);
+        assert!(g.is_card_debuffed(&ace));
+        assert!(g.is_card_debuffed(&king));
+
+        // Debuffed cards contribute no chips, but Joker scoring still applies:
+        // base High Card 5 chips * (1 + 4) mult = 25.
+        g.jokers.push(Jokers::TheJoker(TheJoker::default()));
+        g.register_jokers();
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+        assert_eq!(g.calc_score(hand), 25);
+    }
+
+    #[test]
+    fn test_selling_a_joker_disables_verdant_leaf_and_clears_debuffs() {
+        let mut g = Game {
+            current_boss: Some(BossBlind::VerdantLeaf),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            ..Default::default()
+        };
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        g.debuffed_cards.insert(ace.id);
+        g.jokers.push(Jokers::TheJoker(TheJoker::default()));
+        g.register_jokers();
+        g.sell_joker(0).expect("sell joker");
+
+        assert!(g.boss_disabled_by_sale());
+        assert_eq!(g.active_boss(), None);
+        assert!(!g.is_card_debuffed(&ace));
+
+        // The next play scores normally: (5 + 11) * 1 = 16.
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+        assert_eq!(g.calc_score(hand), 16);
+    }
+
+    #[test]
+    fn test_selling_a_joker_leaves_other_boss_debuffs_alone() {
+        let mut g = Game {
+            current_boss: Some(BossBlind::Club),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            ..Default::default()
+        };
+        let two = Card::new(Value::Two, Suit::Club);
+        g.debuffed_cards.insert(two.id);
+        g.jokers.push(Jokers::TheJoker(TheJoker::default()));
+        g.register_jokers();
+        g.sell_joker(0).expect("sell joker");
+
+        assert!(!g.boss_disabled_by_sale());
+        assert_eq!(g.active_boss(), Some(BossBlind::Club));
+        assert!(g.debuffed_cards.contains(&two.id));
+    }
+
+    #[test]
+    fn test_verdant_leaf_held_gold_does_not_pay_until_joker_sold() {
+        let mut g = Game {
+            current_boss: Some(BossBlind::VerdantLeaf),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            ..Default::default()
+        };
+        let mut gold = Card::new(Value::Two, Suit::Heart);
+        gold.enhancement = Some(Enhancement::Gold);
+        g.available = Available::from_cards(vec![(gold, false)]);
+
+        g.handle_round_end();
+        assert_eq!(g.money, 0);
+
+        g.jokers.push(Jokers::TheJoker(TheJoker::default()));
+        g.register_jokers();
+        g.sell_joker(0).expect("sell joker");
+        // Ignore the sale proceeds; only the held payout matters here.
+        g.money = 0;
+        g.handle_round_end();
+        assert_eq!(g.money, 3);
+    }
+
+    #[test]
+    fn test_verdant_leaf_held_blue_seal_needs_joker_sale_for_planet() {
+        let mut g = Game {
+            current_boss: Some(BossBlind::VerdantLeaf),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            ..Default::default()
+        };
+        let mut card = Card::new(Value::Two, Suit::Heart);
+        card.seal = Some(Seal::Blue);
+        g.available = Available::from_cards(vec![(card, false)]);
+
+        g.handle_round_end();
+        assert!(g.consumables.is_empty());
+
+        g.jokers.push(Jokers::TheJoker(TheJoker::default()));
+        g.register_jokers();
+        g.sell_joker(0).expect("sell joker");
+        g.handle_round_end();
+        assert_eq!(g.consumables.len(), 1);
+        assert!(matches!(g.consumables[0], Consumable::Planet(_)));
     }
 
     #[test]
