@@ -221,8 +221,7 @@ pub struct Game {
     /// Scaffolding for The Pillar; populated unconditionally.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) played_this_ante: HashSet<usize>,
-    /// Card id forced to stay selected each hand (Cerulean Bell). Not enforced
-    /// yet; scaffolding only.
+    /// Card id forced to stay selected each hand (Cerulean Bell).
     #[cfg_attr(feature = "serde", serde(default))]
     pub forced_card_id: Option<usize>,
 
@@ -725,6 +724,7 @@ impl Game {
         // Crimson Heart re-rolls on every draw-to-hand (deal, play replacement,
         // discard replacement, and draw effects), not just after a play.
         self.reroll_boss_hand_debuff();
+        self.ensure_forced_selection();
     }
 
     /// Vanilla Balatro does not reshuffle the discard pile mid-round. If the
@@ -774,6 +774,17 @@ impl Game {
     pub(crate) fn play_selected(&mut self) -> Result<(), GameError> {
         if self.plays == 0 {
             return Err(GameError::NoRemainingPlays);
+        }
+        if let Some(forced) = self.forced_card_id {
+            if self.available.cards().iter().any(|card| card.id == forced)
+                && !self
+                    .available
+                    .selected()
+                    .iter()
+                    .any(|card| card.id == forced)
+            {
+                return Err(GameError::InvalidAction);
+            }
         }
         self.plays -= 1;
         let first_hand = self.hands_played_this_round == 0;
@@ -2397,9 +2408,18 @@ impl Game {
         self.hand_ranks_played_this_round = ranks;
     }
 
-    /// Force `card_id` into the hand selection each hand (Cerulean Bell scaffolding).
+    /// Force `card_id` into the hand selection each hand (Cerulean Bell).
+    /// Selects it immediately when it is already in the hand.
     pub fn set_forced_card_id(&mut self, card_id: usize) {
         self.forced_card_id = Some(card_id);
+        if let Some(card) = self
+            .available
+            .cards()
+            .into_iter()
+            .find(|card| card.id == card_id)
+        {
+            let _ = self.available.select_card(card);
+        }
     }
 
     /// Clear any forced card selection.
@@ -2470,6 +2490,31 @@ impl Game {
         let index = (hash as usize) % candidates.len();
         self.debuffed_jokers.insert(candidates[index]);
         self.register_jokers();
+    }
+
+    /// Cerulean Bell keeps one random card selected each hand. Pick it when
+    /// the hand is dealt, then preserve the choice across draw effects.
+    fn ensure_forced_selection(&mut self) {
+        if self.active_boss() != Some(BossBlind::CeruleanBell) {
+            self.forced_card_id = None;
+            return;
+        }
+        let cards = self.available.cards();
+        if cards.is_empty() {
+            self.forced_card_id = None;
+            return;
+        }
+        if let Some(id) = self.forced_card_id {
+            if let Some(card) = cards.iter().find(|card| card.id == id) {
+                if !self.available.selected().iter().any(|card| card.id == id) {
+                    let _ = self.available.select_card(*card);
+                }
+                return;
+            }
+        }
+        let card = self.backend.pick_random_card(cards);
+        self.forced_card_id = Some(card.id);
+        let _ = self.available.select_card(card);
     }
 
     pub fn set_consecutive_hands_without_face_card(&mut self, count: usize) {
@@ -3234,6 +3279,23 @@ impl Game {
         Ok(())
     }
 
+    /// Mirror the client's `play`/`discard` click loop, which clears the
+    /// highlight but keeps Cerulean Bell's forced card selected.
+    fn select_live_ids(&mut self, ids: &[usize]) -> Result<(), GameError> {
+        let mut ids = ids.to_vec();
+        if let Some(forced) = self.forced_card_id {
+            if self.available.cards().iter().any(|card| card.id == forced) {
+                if !ids.contains(&forced) {
+                    ids.push(forced);
+                }
+                if ids.len() > self.config.selected_max {
+                    return Err(GameError::InvalidAction);
+                }
+            }
+        }
+        self.select_ids(&ids)
+    }
+
     /// Replay an action taken in the live client. Card ids are the parsed
     /// client ids, so both games must have been built from the same state.
     pub fn apply_live_action(&mut self, action: LiveAction) -> Result<(), GameError> {
@@ -3243,11 +3305,11 @@ impl Game {
                 self.select_blind(next)
             }
             LiveAction::Play(ids) => {
-                self.select_ids(&ids)?;
+                self.select_live_ids(&ids)?;
                 self.play_selected()
             }
             LiveAction::Discard(ids) => {
-                self.select_ids(&ids)?;
+                self.select_live_ids(&ids)?;
                 self.discard_selected()
             }
             LiveAction::CashOut => self.cashout(),
@@ -3289,7 +3351,15 @@ impl Game {
                 if self.stage.is_blind()
                     || matches!(self.stage, Stage::TarotHand(_) | Stage::SpectralHand(_))
                 {
-                    self.available.deselect_card(card)
+                    // The client refuses to deselect Cerulean Bell's forced
+                    // card while it is in the hand.
+                    if self.forced_card_id == Some(card.id)
+                        && self.available.cards().iter().any(|held| held.id == card.id)
+                    {
+                        Ok(())
+                    } else {
+                        self.available.deselect_card(card)
+                    }
                 } else {
                     Err(GameError::InvalidAction)
                 }
@@ -4037,6 +4107,167 @@ mod tests {
         // all cards return to deck, available is empty
         assert_eq!(g.deck.len(), 52);
         assert_eq!(g.available.cards().len(), 0);
+    }
+
+    #[test]
+    fn test_cerulean_bell_deal_selects_exactly_one_forced_card() {
+        let mut g = Game::default();
+        g.stage = Stage::Blind(Blind::Boss);
+        g.blind = Some(Blind::Boss);
+        g.current_boss = Some(BossBlind::CeruleanBell);
+
+        g.deal();
+
+        let forced = g.forced_card_id.expect("a forced card is chosen on deal");
+        assert_eq!(g.available.selected().len(), 1);
+        assert_eq!(g.available.selected()[0].id, forced);
+        assert!(g.available.cards().iter().any(|card| card.id == forced));
+    }
+
+    #[test]
+    fn test_cerulean_bell_ignores_deselecting_the_forced_card() {
+        let mut g = deal_into_cerulean_bell();
+        let forced = g.forced_card_id.expect("forced card");
+        let card = g
+            .available
+            .cards()
+            .into_iter()
+            .find(|c| c.id == forced)
+            .unwrap();
+
+        g.handle_action(Action::DeselectCard(card))
+            .expect("deselect is ignored, not an error");
+
+        assert_eq!(g.forced_card_id, Some(forced));
+        assert!(g.available.selected().iter().any(|card| card.id == forced));
+    }
+
+    #[test]
+    fn test_cerulean_bell_rejects_a_play_without_the_forced_card() {
+        let mut g = deal_into_cerulean_bell();
+        let cards = g.available.cards();
+        let forced = g.forced_card_id.expect("forced card");
+        let other = cards
+            .iter()
+            .find(|card| card.id != forced)
+            .copied()
+            .unwrap();
+
+        g.available = Available::from_cards(
+            cards
+                .iter()
+                .map(|card| (*card, card.id == other.id))
+                .collect(),
+        );
+        let plays_before = g.plays;
+        assert!(matches!(g.play_selected(), Err(GameError::InvalidAction)));
+        assert_eq!(g.plays, plays_before, "rejected play must not spend a hand");
+
+        g.set_forced_card_id(forced);
+        g.select_card(other).expect("select the other card");
+        g.play_selected().expect("play includes the forced card");
+    }
+
+    #[test]
+    fn test_cerulean_bell_live_play_adds_an_omitted_forced_card() {
+        let mut g = deal_into_cerulean_bell();
+        let forced = g.forced_card_id.expect("forced card");
+        let other = g
+            .available
+            .cards()
+            .into_iter()
+            .find(|card| card.id != forced)
+            .unwrap();
+        let hands_before = g.total_hands_played;
+
+        g.apply_live_action(LiveAction::Play(vec![other.id]))
+            .expect("live play includes the forced card automatically");
+
+        assert_eq!(g.total_hands_played, hands_before + 1);
+    }
+
+    #[test]
+    fn test_cerulean_bell_live_action_rejects_exceeding_the_selection_limit() {
+        let mut g = deal_into_cerulean_bell();
+        g.config.selected_max = 1;
+        let forced = g.forced_card_id.expect("forced card");
+        let other = g
+            .available
+            .cards()
+            .into_iter()
+            .find(|card| card.id != forced)
+            .unwrap();
+
+        assert!(matches!(
+            g.apply_live_action(LiveAction::Play(vec![other.id])),
+            Err(GameError::InvalidAction)
+        ));
+        assert_eq!(g.total_hands_played, 0);
+    }
+
+    #[test]
+    fn test_cerulean_bell_draws_a_new_forced_card_after_play_and_discard() {
+        let mut g = deal_into_cerulean_bell();
+        let forced = g.forced_card_id.expect("forced card");
+        let other = g
+            .available
+            .cards()
+            .into_iter()
+            .find(|card| card.id != forced)
+            .unwrap();
+        g.select_card(other).unwrap();
+        g.play_selected().expect("play forced card plus another");
+
+        let after_play = g.forced_card_id.expect("new forced card after play");
+        assert_ne!(after_play, forced);
+        assert!(g
+            .available
+            .selected()
+            .iter()
+            .any(|card| card.id == after_play));
+
+        g.handle_action(Action::Discard())
+            .expect("discard the new forced card");
+        let after_discard = g.forced_card_id.expect("new forced card after discard");
+        assert_ne!(after_discard, after_play);
+        assert!(g
+            .available
+            .selected()
+            .iter()
+            .any(|card| card.id == after_discard));
+    }
+
+    #[test]
+    fn test_cerulean_bell_disabled_by_luchador_does_not_force_a_card() {
+        let mut g = Game::default();
+        g.stage = Stage::Blind(Blind::Boss);
+        g.blind = Some(Blind::Boss);
+        g.current_boss = Some(BossBlind::CeruleanBell);
+        g.boss_disabled_by_luchador = true;
+
+        g.deal();
+
+        assert_eq!(g.forced_card_id, None);
+        assert!(g.available.selected().is_empty());
+    }
+
+    #[test]
+    fn test_cerulean_bell_clears_on_clear_blind() {
+        let mut g = deal_into_cerulean_bell();
+        assert!(g.forced_card_id.is_some());
+
+        g.clear_blind();
+
+        assert_eq!(g.forced_card_id, None);
+    }
+
+    fn deal_into_cerulean_bell() -> Game {
+        let mut game = Game::default();
+        game.stage = Stage::Blind(Blind::Boss);
+        game.blind = Some(Blind::Boss);
+        game.current_boss = Some(BossBlind::CeruleanBell);
+        game.deal();
+        game
     }
 
     #[test]
