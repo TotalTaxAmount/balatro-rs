@@ -110,6 +110,15 @@ impl Available {
         remove_count
     }
 
+    /// Remove cards by id, preserving the selection flag of every remaining
+    /// card. Used by boss discards, where the discarded cards are not the
+    /// player's current selection.
+    pub(crate) fn remove_cards(&mut self, ids: &[usize]) -> usize {
+        let before = self.cards.len();
+        self.cards.retain(|(card, _)| !ids.contains(&card.id));
+        before - self.cards.len()
+    }
+
     pub(crate) fn move_card(
         &mut self,
         direction: MoveDirection,

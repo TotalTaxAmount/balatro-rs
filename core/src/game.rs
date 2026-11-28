@@ -801,11 +801,14 @@ impl Game {
             self.handle_round_end();
         }
         self.discarded.extend(self.available.selected());
-        let removed = self.available.remove_selected();
+        self.available.remove_selected();
+        // The client refills to the hand limit after a hand resolves. This
+        // also restores any cards a boss discarded before scoring.
         let mut n = if self.active_boss() == Some(BossBlind::Serpent) {
             3
         } else {
-            removed
+            self.hand_size()
+                .saturating_sub(self.available.cards().len())
         };
         n = (n as isize + self.draw_adjust).max(0) as usize;
         self.draw_adjust = 0;
@@ -824,17 +827,35 @@ impl Game {
 
     // discard selected cards from available and draw equal number back to available
     pub(crate) fn discard_selected(&mut self) -> Result<(), GameError> {
-        if self.discards() == 0 {
-            return Err(GameError::NoRemainingDiscards);
-        }
-        self.discards_remaining -= 1;
         let discarded = self.available.selected();
-        self.discarded.extend(discarded.iter().copied());
-        self.total_cards_discarded += discarded.len();
-        let removed = self.available.remove_selected();
+        self.discard_cards(discarded, true, true)
+    }
+
+    /// Move `cards` to the discard pile and resolve every discard trigger.
+    ///
+    /// Normal discards (`spend_discard`) require and consume a discard. Boss
+    /// discards such as The Hook skip that accounting but otherwise behave
+    /// like a discard: purple seals fire, `OnDiscard` effects run, destroyed
+    /// cards are not replaced, and replacements are drawn.
+    fn discard_cards(
+        &mut self,
+        cards: Vec<Card>,
+        spend_discard: bool,
+        draw_replacements: bool,
+    ) -> Result<(), GameError> {
+        if spend_discard {
+            if self.discards() == 0 {
+                return Err(GameError::NoRemainingDiscards);
+            }
+            self.discards_remaining -= 1;
+        }
+        self.discarded.extend(cards.iter().copied());
+        self.total_cards_discarded += cards.len();
+        let ids: Vec<usize> = cards.iter().map(|card| card.id).collect();
+        let removed = self.available.remove_cards(&ids);
 
         // Check for purple seals
-        for card in &discarded {
+        for card in &cards {
             if card.seal == Some(Seal::Purple) && self.consumables.len() < self.consumable_slots() {
                 let excl: Vec<Tarot> = self
                     .consumables
@@ -849,15 +870,15 @@ impl Game {
             }
         }
 
-        let rank = SelectHand::new(discarded.clone())
+        let rank = SelectHand::new(cards.clone())
             .best_hand_with_rules(self.hand_rules())
             .map(|made| made.rank)
             .unwrap_or(HandRank::HighCard);
         let first_discard = self.discards_remaining + 1 == self.discards_per_round();
         let hand = MadeHand {
-            hand: SelectHand::new(discarded.clone()),
+            hand: SelectHand::new(cards.clone()),
             rank,
-            all: discarded.clone(),
+            all: cards.clone(),
         };
         // Discard effects run before the replacement draw: a destroyed
         // discarded card (Trading Card) is not replaced in the client.
@@ -874,14 +895,43 @@ impl Game {
             removed
         };
         n = n.saturating_sub(destroyed);
-        self.draw(n);
-        self.check_out_of_cards();
+        if draw_replacements {
+            self.draw(n);
+            self.check_out_of_cards();
+        }
         self.emit(GameEvent::Discard {
             rank,
-            discarded,
+            discarded: cards,
             first: first_discard,
         });
         Ok(())
+    }
+
+    /// The Hook discards up to two random held cards before each hand is
+    /// scored. Like the client (`hook = true`), this does not spend a discard.
+    ///
+    /// The client uses `pseudoseed('hook')`; this uses the backend RNG, so the
+    /// chosen cards are distributionally correct but not seed-exact. Repeated
+    /// `calc_score_pure` calls are deterministic because the backend RNG is
+    /// cloned with the game.
+    fn apply_hook_discard(&mut self) {
+        if self.active_boss() != Some(BossBlind::Hook) {
+            return;
+        }
+        self.boss_triggered_this_hand = true;
+        let mut candidates = self.available.not_selected();
+        let mut cards = Vec::new();
+        while cards.len() < 2 && !candidates.is_empty() {
+            let card = self.backend.pick_random_card(candidates.clone());
+            candidates.retain(|candidate| candidate.id != card.id);
+            cards.push(card);
+        }
+        if cards.is_empty() {
+            return;
+        }
+        // The client leaves the hand short during scoring and refills after
+        // the hand resolves, so held-card effects see the reduced hand.
+        let _ = self.discard_cards(cards, false, false);
     }
 
     pub(crate) fn destroy_card(&mut self, id: usize) {
@@ -1894,6 +1944,10 @@ impl Game {
     ) -> usize {
         self.boss_triggered_this_hand = false;
         self.first_face_id = None;
+
+        // The Hook discards before any scoring or other boss effect. It runs
+        // here (not in `play_selected`) so pure-score clones exercise it too.
+        self.apply_hook_discard();
 
         // The Tooth charges $1 per played card before scoring; like the
         // client this may go into debt (Credit Card is not involved).
@@ -5377,6 +5431,174 @@ mod tests {
         assert_eq!(g.available.cards().len(), 8);
     }
 
+    // --- The Hook ---
+
+    fn hook_game(played: &[Card], held: &[Card]) -> Game {
+        let mut g = Game {
+            current_boss: Some(BossBlind::Hook),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            ..Default::default()
+        };
+        g.required_score_override = Some(1_000_000);
+        g.plays = 4;
+        g.discards_remaining = 4;
+        g.config.available = played.len() + held.len();
+        g.deck = Deck::from_cards((0..20).map(|_| Card::new(Value::Two, Suit::Club)).collect());
+        g.available = Available::from_cards(
+            played
+                .iter()
+                .map(|card| (*card, true))
+                .chain(held.iter().map(|card| (*card, false)))
+                .collect(),
+        );
+        g
+    }
+
+    #[test]
+    fn test_hook_discards_held_cards_without_spending_a_discard() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let held: Vec<Card> = [
+            Value::Two,
+            Value::Three,
+            Value::Four,
+            Value::Five,
+            Value::Six,
+        ]
+        .into_iter()
+        .map(|value| Card::new(value, Suit::Diamond))
+        .collect();
+        let held_ids: Vec<usize> = held.iter().map(|card| card.id).collect();
+        let mut g = hook_game(&[ace], &held);
+        let before_discards = g.discards_remaining;
+
+        g.play_selected().expect("can play");
+        assert_eq!(g.score, 16, "the played Ace still scores normally");
+        assert_eq!(g.discards_remaining, before_discards);
+        assert_eq!(g.plays, 3);
+
+        // Exactly two held cards were discarded and replaced.
+        assert_eq!(g.total_cards_discarded, 2);
+        let hook_discarded: Vec<usize> = g
+            .discarded
+            .iter()
+            .map(|card| card.id)
+            .filter(|id| held_ids.contains(id))
+            .collect();
+        assert_eq!(hook_discarded.len(), 2);
+        assert!(hook_discarded.iter().all(|id| !g
+            .available
+            .cards()
+            .iter()
+            .any(|card| card.id == *id)));
+        assert_eq!(g.available.cards().len(), 6);
+    }
+
+    #[test]
+    fn test_hook_leaves_the_hand_short_until_after_scoring() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let held: Vec<Card> = [
+            Value::Two,
+            Value::Three,
+            Value::Four,
+            Value::Five,
+            Value::Six,
+        ]
+        .into_iter()
+        .map(|value| Card::new(value, Suit::Diamond))
+        .collect();
+        let mut g = hook_game(&[ace], &held);
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+        let before = g.available.cards().len();
+
+        g.calc_score(hand);
+
+        assert_eq!(g.available.cards().len(), before - 2);
+        assert_eq!(g.total_cards_discarded, 2);
+    }
+
+    #[test]
+    fn test_hook_discard_fires_purple_seal() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let mut sealed = Card::new(Value::Two, Suit::Club);
+        sealed.seal = Some(Seal::Purple);
+        let mut g = hook_game(&[ace], &[sealed]);
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+
+        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.consumables.len(), 1);
+        assert!(matches!(g.consumables[0], Consumable::Tarot(_)));
+    }
+
+    #[test]
+    fn test_hook_discard_does_not_trigger_faceless_joker() {
+        // Faceless pays only for 3+ face cards discarded at once, and The Hook
+        // discards at most two, so the client never pays here either.
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let king = Card::new(Value::King, Suit::Club);
+        let queen = Card::new(Value::Queen, Suit::Diamond);
+        let mut g = hook_game(&[ace], &[king, queen]);
+        g.jokers.push(crate::joker::Jokers::FacelessJoker(
+            crate::joker::FacelessJoker::default(),
+        ));
+        g.register_jokers();
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+        let money_before = g.money;
+
+        g.calc_score(hand);
+        assert_eq!(g.total_cards_discarded, 2);
+        assert_eq!(g.money, money_before);
+    }
+
+    #[test]
+    fn test_hook_discards_the_only_held_card() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let held = Card::new(Value::Two, Suit::Club);
+        let mut g = hook_game(&[ace], &[held]);
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+
+        g.calc_score(hand);
+        assert_eq!(g.total_cards_discarded, 1);
+        assert!(!g.available.cards().iter().any(|card| card.id == held.id));
+    }
+
+    #[test]
+    fn test_hook_calc_score_pure_is_deterministic() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let held: Vec<Card> = [
+            Value::Two,
+            Value::Three,
+            Value::Four,
+            Value::Five,
+            Value::Six,
+        ]
+        .into_iter()
+        .map(|value| Card::new(value, Suit::Spade))
+        .collect();
+        let g = hook_game(&[ace], &held);
+
+        let first = g.calc_score_pure(&[ace]).expect("legal play");
+        let second = g.calc_score_pure(&[ace]).expect("legal play");
+        assert_eq!(first.score, second.score);
+        assert_eq!(first.score, 16.0);
+    }
+
+    #[test]
+    fn test_discard_selected_spends_exactly_one_discard() {
+        let mut g = Game::default();
+        g.start();
+        g.stage = Stage::Blind(Blind::Small);
+        g.blind = Some(Blind::Small);
+        g.deal();
+        let before = g.discards_remaining;
+        let card = g.available.cards()[0];
+        g.select_card(card).expect("can select card");
+
+        g.discard_selected().expect("can discard");
+        assert_eq!(g.discards_remaining, before - 1);
+        assert_eq!(g.available.cards().len(), g.config.available);
+    }
+
     #[test]
     fn test_play_selected() {
         let mut g = Game::default();
@@ -6561,6 +6783,8 @@ mod tests {
         let mut hand_cards = vec![glass];
         hand_cards.extend(others);
         g.available.extend(hand_cards);
+        // The controlled hand is the round's hand limit for this test.
+        g.config.available = g.available.cards().len();
 
         let hand_size_before = g.available.cards().len();
 
