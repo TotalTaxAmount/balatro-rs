@@ -779,18 +779,12 @@ impl Game {
             self.mouth_only_hand = Some(best.rank.scoring_rank());
         }
         let scored = best.clone();
+        let score = self.calc_score(best);
         // Track every card played this ante for The Pillar, independent of
-        // whether that boss is currently active.
+        // whether that boss is currently active. Record after scoring so the
+        // current hand is not debuffed by its own play.
         for card in &scored.all {
             self.played_this_ante.insert(card.id);
-        }
-        let score = self.calc_score(best);
-        // The Pillar debuffs cards played earlier in the ante. Record this
-        // play for subsequent hands; the current hand used the prior set.
-        if self.active_boss() == Some(BossBlind::Pillar) {
-            for card in &scored.all {
-                self.debuffed_cards.insert(card.id);
-            }
         }
         self.total_hands_played += 1;
         self.hands_played_this_round += 1;
@@ -1097,6 +1091,7 @@ impl Game {
             Some(BossBlind::Head) => self.matches_suit(card, Suit::Heart),
             Some(BossBlind::Window) => self.matches_suit(card, Suit::Diamond),
             Some(BossBlind::Plant) => self.is_face_card(card),
+            Some(BossBlind::Pillar) => self.played_this_ante.contains(&card.id),
             _ => false,
         }
     }
@@ -1544,7 +1539,8 @@ impl Game {
 
         let triggers = game.prob_trace.clone();
         let ranges = game.range_trace.clone();
-        let money_delta = (game.money as f64 - self.money as f64) + game.expected_money;
+        let money_delta =
+            (game.available_money() - self.available_money()) as f64 + game.expected_money;
 
         if triggers.is_empty() && ranges.is_empty() {
             return Some(ScoreEvaluation {
@@ -1644,7 +1640,7 @@ impl Game {
             game.plays = self.plays.saturating_sub(1);
             game.prob_mode = ProbMode::Sampled;
             let score = game.calc_score(made);
-            let money_delta = game.money as i64 - self.money as i64;
+            let money_delta = game.available_money() - self.available_money();
             return Some(ScoreEvaluation {
                 score: score as f64,
                 money_delta: money_delta as f64,
@@ -1673,7 +1669,7 @@ impl Game {
                 game.range_script = values;
                 game.range_script_pos = 0;
                 let score = game.calc_score(made.clone());
-                let money = game.money as i64 - self.money as i64;
+                let money = game.available_money() - self.available_money();
                 let jokers = if collect {
                     game.jokers.clone()
                 } else {
@@ -1726,7 +1722,7 @@ impl Game {
                 game.range_script_pos = 0;
 
                 let score = game.calc_score(made.clone());
-                let money_delta = game.money as i64 - self.money as i64;
+                let money_delta = game.available_money() - self.available_money();
 
                 let mut weight = 1.0;
                 for (index, (numerator, denominator)) in triggers.iter().enumerate() {
@@ -1809,7 +1805,7 @@ impl Game {
             game.prob_script_pos = 0;
 
             let score = game.calc_score(made.clone());
-            let money_delta = game.money as i64 - self.money as i64;
+            let money_delta = game.available_money() - self.available_money();
             total_score += score as f64;
             total_money += money_delta as f64;
             min_score = min_score.min(score);
@@ -1898,6 +1894,30 @@ impl Game {
     ) -> usize {
         self.boss_triggered_this_hand = false;
         self.first_face_id = None;
+
+        // The Tooth charges $1 per played card before scoring; like the
+        // client this may go into debt (Credit Card is not involved).
+        if self.active_boss() == Some(BossBlind::Tooth) {
+            let total = self.available_money() - hand.all.len() as i64;
+            if total >= 0 {
+                self.money = total as usize;
+                self.debt = 0;
+            } else {
+                self.money = 0;
+                self.debt = (-total) as usize;
+            }
+            self.boss_triggered_this_hand = true;
+        }
+        // The Ox zeroes dollars before scoring when the most-played hand
+        // type (snapshotted at boss start) is played, so Bull/Bootstraps
+        // already see zero.
+        if self.active_boss() == Some(BossBlind::Ox)
+            && self.boss_start_most_played_hand == Some(hand.rank.scoring_rank())
+        {
+            self.money = 0;
+            self.debt = 0;
+            self.boss_triggered_this_hand = true;
+        }
 
         // The Mouth and The Eye debuff an entire hand: no hand level, cards,
         // jokers, or editions score. The Psychic debuffs the same way when
@@ -4203,6 +4223,191 @@ mod tests {
         g.apply_live_action(LiveAction::Play(vec![ace.id]))
             .expect("play");
         assert!(g.is_card_debuffed(&ace));
+    }
+
+    #[test]
+    fn test_tooth_boss_charges_one_dollar_per_played_card() {
+        let cards = card_list(&[
+            (Value::Ace, Suit::Heart),
+            (Value::King, Suit::Spade),
+            (Value::Queen, Suit::Club),
+        ]);
+        let hand = SelectHand::new(cards.clone()).best_hand().unwrap();
+        let mut g = Game {
+            current_boss: Some(BossBlind::Tooth),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            money: 10,
+            ..Default::default()
+        };
+        // High Card: (5 + 11) * 1 = 16; the charge does not affect score.
+        assert_eq!(g.calc_score(hand.clone()), 16);
+        assert_eq!(g.money, 7);
+        assert_eq!(g.debt, 0);
+        assert!(g.boss_triggered_this_hand);
+
+        // Negative dollars are represented as debt, matching the client's
+        // negative G.GAME.dollars.
+        g.money = 1;
+        g.debt = 0;
+        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.money, 0);
+        assert_eq!(g.debt, 2);
+    }
+
+    #[test]
+    fn test_tooth_pure_money_delta_counts_the_full_charge() {
+        let cards = card_list(&[
+            (Value::Ace, Suit::Heart),
+            (Value::King, Suit::Spade),
+            (Value::Queen, Suit::Club),
+        ]);
+        let mut g = Game {
+            current_boss: Some(BossBlind::Tooth),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            money: 10,
+            ..Default::default()
+        };
+        let evaluation = g.calc_score_pure(&cards).expect("legal play");
+        assert_eq!(evaluation.money_delta, -3.0);
+
+        g.money = 1;
+        let evaluation = g.calc_score_pure(&cards).expect("legal play");
+        assert_eq!(evaluation.money_delta, -3.0);
+    }
+
+    #[test]
+    fn test_ox_boss_zeroes_money_for_most_played_hand() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+        let mut g = Game {
+            current_boss: Some(BossBlind::Ox),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            boss_start_most_played_hand: Some(HandRank::HighCard),
+            money: 10,
+            ..Default::default()
+        };
+        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.money, 0);
+        assert_eq!(g.debt, 0);
+        assert!(g.boss_triggered_this_hand);
+    }
+
+    #[test]
+    fn test_ox_boss_ignores_non_matching_hand() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+        let mut g = Game {
+            current_boss: Some(BossBlind::Ox),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            boss_start_most_played_hand: Some(HandRank::Flush),
+            money: 10,
+            ..Default::default()
+        };
+        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.money, 10);
+        assert!(!g.boss_triggered_this_hand);
+    }
+
+    #[test]
+    fn test_ox_boss_zeroes_money_before_bull_scores() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
+        let make = |most_played| {
+            let mut g = Game {
+                current_boss: Some(BossBlind::Ox),
+                blind: Some(Blind::Boss),
+                stage: Stage::Blind(Blind::Boss),
+                boss_start_most_played_hand: Some(most_played),
+                money: 10,
+                jokers: vec![Jokers::Bull(Bull::default())],
+                ..Default::default()
+            };
+            g.register_jokers();
+            g
+        };
+
+        // Bull would add $10 * 2 = 20 chips if it still saw the money.
+        assert_eq!(make(HandRank::Flush).calc_score(hand.clone()), 36);
+        assert_eq!(make(HandRank::HighCard).calc_score(hand), 16);
+    }
+
+    #[test]
+    fn test_ox_pure_money_delta_reflects_zeroing() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let mut g = Game {
+            current_boss: Some(BossBlind::Ox),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            boss_start_most_played_hand: Some(HandRank::HighCard),
+            money: 10,
+            ..Default::default()
+        };
+        let evaluation = g.calc_score_pure(&[ace]).expect("legal play");
+        assert_eq!(evaluation.money_delta, -10.0);
+
+        g.boss_start_most_played_hand = Some(HandRank::Flush);
+        let evaluation = g.calc_score_pure(&[ace]).expect("legal play");
+        assert_eq!(evaluation.money_delta, 0.0);
+    }
+
+    #[test]
+    fn test_pillar_debuffs_cards_played_in_earlier_blinds_of_the_ante() {
+        use balatro_types::joker::Luchador;
+
+        let mut g = Game::default();
+        g.start();
+
+        // Small blind: play one tracked card.
+        g.stage = Stage::Blind(Blind::Small);
+        g.blind = Some(Blind::Small);
+        let earlier = Card::new(Value::Two, Suit::Club);
+        g.available = Available::from_cards(vec![(earlier, false)]);
+        g.apply_live_action(LiveAction::Play(vec![earlier.id]))
+            .expect("small blind play");
+        g.clear_blind();
+
+        // Big blind: play a second tracked card.
+        g.stage = Stage::Blind(Blind::Big);
+        g.blind = Some(Blind::Big);
+        let big = Card::new(Value::Three, Suit::Diamond);
+        g.available = Available::from_cards(vec![(big, false)]);
+        g.apply_live_action(LiveAction::Play(vec![big.id]))
+            .expect("big blind play");
+        g.clear_blind();
+
+        // Boss blind: earlier cards are debuffed, the fresh hand is not.
+        g.stage = Stage::Blind(Blind::Boss);
+        g.blind = Some(Blind::Boss);
+        g.current_boss = Some(BossBlind::Pillar);
+        g.plays = g.plays_per_round();
+        let fresh = Card::new(Value::Ace, Suit::Heart);
+        assert!(g.is_card_debuffed(&earlier));
+        assert!(g.is_card_debuffed(&big));
+        assert!(!g.is_card_debuffed(&fresh));
+
+        // A boss-start play scores normally: (5 + 11) * 1 = 16.
+        let hand = SelectHand::new(vec![fresh]).best_hand().unwrap();
+        assert_eq!(g.calc_score(hand), 16);
+
+        // Luchador disables the boss and clears the inherited debuffs.
+        g.jokers.push(Jokers::Luchador(Luchador::default()));
+        g.register_jokers();
+        g.sell_joker(0).expect("sell luchador");
+        assert!(g.boss_disabled_by_luchador());
+        assert!(!g.is_card_debuffed(&earlier));
+        assert!(!g.is_card_debuffed(&big));
+
+        // Crossing into the next ante drops the played-this-ante set.
+        g.stage = Stage::Blind(Blind::Boss);
+        g.blind = Some(Blind::Boss);
+        g.current_boss = Some(BossBlind::Wall);
+        g.score = g.required_score();
+        g.handle_score(0).expect("boss cleared");
+        assert!(g.played_this_ante().is_empty());
     }
 
     #[test]

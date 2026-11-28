@@ -920,8 +920,10 @@ impl JokerEffects for Jokers {
             Self::Luchador(_) => {
                 fn apply(g: &mut Game) {
                     g.boss_disabled_by_luchador = true;
-                    // Disabling the boss also ends Crimson Heart's choice.
+                    // Disabling the boss also ends Crimson Heart's choice and
+                    // clears card debuffs imported from the client's boss.
                     g.set_debuffed_jokers(HashSet::new());
+                    g.debuffed_cards.clear();
                 }
                 vec![Effects::OnSell(Arc::new(Mutex::new(apply)))]
             }
