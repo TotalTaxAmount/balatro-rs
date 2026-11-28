@@ -920,6 +920,8 @@ impl JokerEffects for Jokers {
             Self::Luchador(_) => {
                 fn apply(g: &mut Game) {
                     g.boss_disabled_by_luchador = true;
+                    // Disabling the boss also ends Crimson Heart's choice.
+                    g.set_debuffed_jokers(HashSet::new());
                 }
                 vec![Effects::OnSell(Arc::new(Mutex::new(apply)))]
             }
@@ -2442,6 +2444,11 @@ fn copy_effects(game: &Game, source: &Jokers, depth: usize) -> Vec<Effects> {
     if depth == 0 {
         return Vec::new();
     }
+    // A disabled copy source does nothing. A disabled copied Joker is inert,
+    // so the copy is inert too.
+    if game.is_joker_debuffed(source.instance_id()) {
+        return Vec::new();
+    }
     let Some(index) = game
         .jokers
         .iter()
@@ -2459,6 +2466,9 @@ fn copy_effects(game: &Game, source: &Jokers, depth: usize) -> Vec<Effects> {
         return Vec::new();
     };
     if target.instance_id() == source.instance_id() || is_copy_incompatible(target) {
+        return Vec::new();
+    }
+    if game.is_joker_debuffed(target.instance_id()) {
         return Vec::new();
     }
 

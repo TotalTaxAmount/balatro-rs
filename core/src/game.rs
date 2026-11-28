@@ -203,6 +203,12 @@ pub struct Game {
     /// played cards, modded bosses, etc.), keyed by card id.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) debuffed_cards: HashSet<usize>,
+    /// Jokers explicitly disabled by the client (Crimson Heart's chosen
+    /// Joker, modded bosses, etc.), keyed by instance id. The Joker stays in
+    /// the lineup so position-based copies and sell values still work; only
+    /// its abilities are inert.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) debuffed_jokers: HashSet<usize>,
 
     // --- Run statistics / lifecycle tracking ---
     #[cfg_attr(feature = "serde", serde(default))]
@@ -373,6 +379,7 @@ impl Game {
             boss_triggered_this_hand: false,
             mouth_only_hand: None,
             debuffed_cards: HashSet::new(),
+            debuffed_jokers: HashSet::new(),
             total_hands_played: 0,
             hands_played_this_round: 0,
             skips: 0,
@@ -439,6 +446,9 @@ impl Game {
     pub fn joker_hand_delta(&self) -> isize {
         let mut delta = 0isize;
         for joker in &self.jokers {
+            if self.is_joker_debuffed(joker.instance_id()) {
+                continue;
+            }
             match joker {
                 Jokers::Juggler(_) => delta += 1,
                 Jokers::Troubadour(_) => delta += 2,
@@ -452,16 +462,21 @@ impl Game {
     }
 
     pub fn joker_play_delta(&self) -> isize {
-        self.jokers
+        -(self
+            .jokers
             .iter()
-            .filter(|j| matches!(j, Jokers::Troubadour(_)))
-            .count() as isize
-            * -1
+            .filter(|j| {
+                matches!(j, Jokers::Troubadour(_)) && !self.is_joker_debuffed(j.instance_id())
+            })
+            .count() as isize)
     }
 
     pub fn joker_discard_delta(&self) -> isize {
         let mut delta = 0isize;
         for joker in &self.jokers {
+            if self.is_joker_debuffed(joker.instance_id()) {
+                continue;
+            }
             match joker {
                 Jokers::Drunkard(_) => delta += 1,
                 Jokers::MerryAndy(_) => delta += 3,
@@ -602,6 +617,7 @@ impl Game {
         self.hands_played_this_round = 0;
         self.boss_disabled_by_luchador = false;
         self.mouth_only_hand = None;
+        self.set_debuffed_jokers(HashSet::new());
         self.deck.append(&mut self.discarded);
         self.deck.extend(self.available.cards());
         self.available.empty();
@@ -616,7 +632,15 @@ impl Game {
         if self.blind != Some(Blind::Boss) {
             return None;
         }
-        if self.jokers.iter().any(|j| matches!(j, Jokers::Chicot(_))) {
+        // Check Chicot against the raw set, not `is_joker_debuffed`: that
+        // helper asks whether the boss is active, so using it here would
+        // recurse. A debuffed Chicot is only meaningful while Crimson Heart
+        // is the active boss.
+        if self.jokers.iter().any(|j| {
+            matches!(j, Jokers::Chicot(_))
+                && !(self.current_boss == Some(BossBlind::CrimsonHeart)
+                    && self.debuffed_jokers.contains(&j.instance_id()))
+        }) {
             return None;
         }
         if self.boss_disabled_by_luchador {
@@ -671,6 +695,9 @@ impl Game {
         };
         let room = limit.saturating_sub(self.available.cards().len());
         self.available.extend(self.deck.draw(count.min(room)));
+        // Crimson Heart re-rolls on every draw-to-hand (deal, play replacement,
+        // discard replacement, and draw effects), not just after a play.
+        self.reroll_boss_hand_debuff();
     }
 
     /// Vanilla Balatro does not reshuffle the discard pile mid-round. If the
@@ -998,6 +1025,20 @@ impl Game {
             .sum()
     }
 
+    /// Joker instance ids explicitly disabled by the client. A disabled Joker
+    /// still occupies its slot and keeps its sell value.
+    pub fn debuffed_joker_ids(&self) -> &HashSet<usize> {
+        &self.debuffed_jokers
+    }
+
+    /// Whether a joker's ability is disabled. Crimson Heart's choice only
+    /// applies while that boss is active; Luchador/Chicot disabling the boss
+    /// also stops the debuff.
+    pub fn is_joker_debuffed(&self, instance_id: usize) -> bool {
+        self.active_boss() == Some(BossBlind::CrimsonHeart)
+            && self.debuffed_jokers.contains(&instance_id)
+    }
+
     pub fn is_card_debuffed(&self, card: &Card) -> bool {
         if self.debuffed_cards.contains(&card.id) {
             return true;
@@ -1295,13 +1336,15 @@ impl Game {
     }
 
     fn has_showman(&self) -> bool {
-        self.jokers.iter().any(|j| matches!(j, Jokers::Showman(_)))
+        self.jokers
+            .iter()
+            .any(|j| matches!(j, Jokers::Showman(_)) && !self.is_joker_debuffed(j.instance_id()))
     }
 
     fn has_astronomer(&self) -> bool {
         self.jokers
             .iter()
-            .any(|j| matches!(j, Jokers::Astronomer(_)))
+            .any(|j| matches!(j, Jokers::Astronomer(_)) && !self.is_joker_debuffed(j.instance_id()))
     }
 
     /// Uniform random value in `[min, max]`. `Count` records the range,
@@ -1409,11 +1452,10 @@ impl Game {
         made: &MadeHand,
         collect_jokers: bool,
     ) -> Option<ScoreEvaluation> {
-        if self
-            .jokers
-            .iter()
-            .any(|joker| matches!(joker, Jokers::LuckyCat(_) | Jokers::SpaceJoker(_)))
-        {
+        if self.jokers.iter().any(|joker| {
+            matches!(joker, Jokers::LuckyCat(_) | Jokers::SpaceJoker(_))
+                && !self.is_joker_debuffed(joker.instance_id())
+        }) {
             return None;
         }
 
@@ -1442,10 +1484,10 @@ impl Game {
         // Probabilistic money changes Bull/Bootstraps if they are present.
         // Their integer floor makes the analytic expected score inexact.
         if game.expected_money > 0.0
-            && self
-                .jokers
-                .iter()
-                .any(|joker| matches!(joker, Jokers::Bull(_) | Jokers::Bootstraps(_)))
+            && self.jokers.iter().any(|joker| {
+                matches!(joker, Jokers::Bull(_) | Jokers::Bootstraps(_))
+                    && !self.is_joker_debuffed(joker.instance_id())
+            })
         {
             return None;
         }
@@ -2066,6 +2108,11 @@ impl Game {
         // effects recomputed per joker, not read from EffectRegistry. Each joker's edition
         // bonus must sandwich its own OnScore closures in self.jokers order.
         for joker in self.jokers.clone() {
+            if self.is_joker_debuffed(joker.instance_id()) {
+                // Disabled Joker: no edition, no OnScore abilities. It still
+                // holds its position for other Jokers that copy by position.
+                continue;
+            }
             let chips_before = self.chips;
             let mult_before = self.mult;
             match joker.edition() {
@@ -2117,7 +2164,10 @@ impl Game {
             let baseballs = self
                 .jokers
                 .iter()
-                .filter(|other| matches!(other, Jokers::BaseballCard(_)))
+                .filter(|other| {
+                    matches!(other, Jokers::BaseballCard(_))
+                        && !self.is_joker_debuffed(other.instance_id())
+                })
                 .count();
             if baseballs > 0 && joker.rarity() == Rarity::Uncommon {
                 for _ in 0..baseballs {
@@ -2140,7 +2190,9 @@ impl Game {
         let seltzers: Vec<usize> = self
             .jokers
             .iter()
-            .filter(|joker| matches!(joker, Jokers::Seltzer(_)))
+            .filter(|joker| {
+                matches!(joker, Jokers::Seltzer(_)) && !self.is_joker_debuffed(joker.instance_id())
+            })
             .map(|joker| joker.instance_id())
             .collect();
         for id in seltzers {
@@ -2215,6 +2267,62 @@ impl Game {
 
     pub fn set_debuffed_cards(&mut self, ids: HashSet<usize>) {
         self.debuffed_cards = ids;
+    }
+
+    pub fn set_debuffed_jokers(&mut self, ids: HashSet<usize>) {
+        self.debuffed_jokers = ids;
+        // Keep the registry authoritative: callers should never need a
+        // separate `register_jokers()` after changing the disabled set.
+        self.register_jokers();
+    }
+
+    /// Pick the Joker disabled for the next hand. Crimson Heart re-rolls on
+    /// every draw-to-hand, so simulated multi-hand lines must do the same.
+    ///
+    /// The client uses `pseudoseed('crimson_heart')`; this engine's Fast
+    /// backend has no seed-backed stream for it, so this is a deterministic
+    /// distributional stand-in rather than byte-identical RNG. The observable
+    /// invariants match the client: exactly one disabled Joker while active,
+    /// and the previous choice is excluded when another Joker is available.
+    pub fn reroll_boss_hand_debuff(&mut self) {
+        let previous: HashSet<usize> = std::mem::take(&mut self.debuffed_jokers);
+        if self.active_boss() != Some(BossBlind::CrimsonHeart) || self.jokers.is_empty() {
+            // Nothing to rebuild unless a stale disabled set was present.
+            if !previous.is_empty() {
+                self.register_jokers();
+            }
+            return;
+        }
+        let mut candidates: Vec<usize> = self
+            .jokers
+            .iter()
+            .map(|joker| joker.instance_id())
+            .filter(|id| !previous.contains(id))
+            .collect();
+        if candidates.is_empty() {
+            // Single-Joker lineups (or every Joker already disabled) have no
+            // alternative; the client also falls back to the whole lineup.
+            candidates = self
+                .jokers
+                .iter()
+                .map(|joker| joker.instance_id())
+                .collect();
+        }
+        candidates.sort_unstable();
+        let mix = |hash: u64, value: u64| (hash ^ value).wrapping_mul(0x0000_0100_0000_01b3);
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        hash = mix(hash, self.seed);
+        hash = mix(hash, self.ante_current.value() as u64);
+        hash = mix(hash, self.round as u64);
+        hash = mix(hash, self.hands_played_this_round as u64);
+        hash = mix(hash, self.discards_remaining as u64);
+        hash = mix(hash, self.total_cards_discarded as u64);
+        for id in &candidates {
+            hash = mix(hash, *id as u64);
+        }
+        let index = (hash as usize) % candidates.len();
+        self.debuffed_jokers.insert(candidates[index]);
+        self.register_jokers();
     }
 
     pub fn set_consecutive_hands_without_face_card(&mut self, count: usize) {
@@ -2381,14 +2489,20 @@ impl Game {
         if idx >= self.jokers.len() {
             return Err(GameError::InvalidAction);
         }
+        let sold_debuffed = self.is_joker_debuffed(self.jokers[idx].instance_id());
         self.money += self.jokers[idx].sell_value();
         let sold = self.jokers.remove(idx);
         self.jokers_sold += 1;
-        for e in sold.effects(self) {
-            if let Effects::OnSell(f) = e {
-                f.lock().unwrap()(self);
+        // A disabled Joker's OnSell ability is inert, but its slot and sell
+        // value still behave normally.
+        if !sold_debuffed {
+            for e in sold.effects(self) {
+                if let Effects::OnSell(f) = e {
+                    f.lock().unwrap()(self);
+                }
             }
         }
+        self.debuffed_jokers.remove(&sold.instance_id());
         if sold.edition() == Edition::Negative {
             self.config.joker_slots = self.config.joker_slots.saturating_sub(1);
         }
@@ -2919,6 +3033,7 @@ impl Game {
                 self.ante_current = ante_next;
                 self.blind = None;
                 self.debuffed_cards.clear();
+                self.set_debuffed_jokers(HashSet::new());
                 self.draw_ante_tags();
                 self.draw_ante_boss();
             } else {
@@ -3325,8 +3440,8 @@ mod tests {
     use super::*;
     use crate::card::{Suit, Value};
     use crate::joker::{
-        Bloodstone, Bootstraps, Bull, BusinessCard, LuckyCat, Misprint, ReservedParking,
-        SockAndBuskin, SpaceJoker, TheJoker,
+        Bloodstone, Bootstraps, Brainstorm, Bull, BusinessCard, Juggler, LuckyCat, Misprint,
+        ReservedParking, SockAndBuskin, SpaceJoker, TheJoker,
     };
 
     #[test]
@@ -7020,6 +7135,18 @@ mod tests {
         game
     }
 
+    /// A pure game already inside Crimson Heart's Boss Blind. The debuff is
+    /// only meaningful while this boss is active, so tests that exercise it
+    /// must use this helper rather than `pure_game`.
+    fn crimson_heart_game(hand: Vec<Card>, jokers: Vec<Jokers>) -> Game {
+        let mut game = pure_game(hand, jokers);
+        game.stage = Stage::Blind(Blind::Boss);
+        game.blind = Some(Blind::Boss);
+        game.current_boss = Some(BossBlind::CrimsonHeart);
+        game.register_jokers();
+        game
+    }
+
     fn lucky(value: Value, suit: Suit) -> Card {
         let mut card = Card::new(value, suit);
         card.enhancement = Some(Enhancement::Lucky);
@@ -7361,5 +7488,414 @@ mod tests {
 
         // (5 + 11) chips * 1.5 * 1.5 = 36.
         assert_eq!(evaluation.score, 36.0);
+    }
+
+    #[test]
+    fn test_debuffed_joker_does_not_score() {
+        let king = Card::new(Value::King, Suit::Heart);
+        let game = crimson_heart_game(vec![king], vec![Jokers::TheJoker(TheJoker::default())]);
+        let normal = game.calc_score_pure(&[king]).expect("legal play");
+
+        let mut debuffed = game.clone();
+        debuffed.set_debuffed_jokers([game.jokers[0].instance_id()].into_iter().collect());
+        let score = debuffed.calc_score_pure(&[king]).expect("legal play");
+
+        // High Card: (5 + 10) chips * (1 + 4) mult.
+        assert_eq!(normal.score, 75.0);
+        // The Joker is disabled, so only the base hand remains.
+        assert_eq!(score.score, 15.0);
+    }
+
+    #[test]
+    fn test_debuffed_copy_target_is_inert() {
+        let king = Card::new(Value::King, Suit::Heart);
+        // Brainstorm copies the leftmost Joker.
+        let game = crimson_heart_game(
+            vec![king],
+            vec![
+                Jokers::TheJoker(TheJoker::default()),
+                Jokers::Brainstorm(Brainstorm::default()),
+            ],
+        );
+        let normal = game.calc_score_pure(&[king]).expect("legal play");
+        assert_eq!(normal.score, 135.0, "The Joker and its copy both apply");
+
+        let mut debuffed = game.clone();
+        debuffed.set_debuffed_jokers([game.jokers[0].instance_id()].into_iter().collect());
+        let score = debuffed.calc_score_pure(&[king]).expect("legal play");
+
+        // Copying a disabled Joker produces no effect, and the disabled
+        // Joker itself is inert.
+        assert_eq!(score.score, 15.0);
+    }
+
+    #[test]
+    fn test_debuffed_copy_source_is_inert() {
+        let king = Card::new(Value::King, Suit::Heart);
+        let game = crimson_heart_game(
+            vec![king],
+            vec![
+                Jokers::TheJoker(TheJoker::default()),
+                Jokers::Brainstorm(Brainstorm::default()),
+            ],
+        );
+        let normal = game.calc_score_pure(&[king]).expect("legal play");
+        assert_eq!(normal.score, 135.0, "Brainstorm copies The Joker");
+
+        // Disable Brainstorm itself; The Joker still applies normally.
+        let mut debuffed = game.clone();
+        debuffed.set_debuffed_jokers([game.jokers[1].instance_id()].into_iter().collect());
+        let score = debuffed.calc_score_pure(&[king]).expect("legal play");
+
+        assert_eq!(score.score, 75.0);
+    }
+
+    #[test]
+    fn test_debuffed_joker_still_counts_for_swashbuckler() {
+        use crate::joker::Swashbuckler;
+
+        let king = Card::new(Value::King, Suit::Heart);
+        let game = crimson_heart_game(
+            vec![king],
+            vec![
+                Jokers::TheJoker(TheJoker::default()),
+                Jokers::Swashbuckler(Swashbuckler::default()),
+            ],
+        );
+        // The disabled Joker still has a sell value, so Swashbuckler keeps
+        // counting it even though its own +4 Mult is gone.
+        let sell = game.jokers[0].sell_value();
+        let mut debuffed = game.clone();
+        debuffed.set_debuffed_jokers([game.jokers[0].instance_id()].into_iter().collect());
+        let score = debuffed.calc_score_pure(&[king]).expect("legal play");
+
+        assert_eq!(score.score, (15 * (1 + sell)) as f64);
+    }
+
+    #[test]
+    fn test_debuffed_juggler_does_not_change_hand_size() {
+        let game = crimson_heart_game(Vec::new(), vec![Jokers::Juggler(Juggler::default())]);
+        let normal = game.joker_hand_delta();
+
+        let mut debuffed = game.clone();
+        debuffed.set_debuffed_jokers([game.jokers[0].instance_id()].into_iter().collect());
+
+        assert_eq!(normal, 1);
+        assert_eq!(debuffed.joker_hand_delta(), 0);
+        assert_eq!(debuffed.jokers.len(), 1, "the slot is still occupied");
+    }
+
+    #[test]
+    fn test_crimson_heart_reroll_is_deterministic() {
+        let king = Card::new(Value::King, Suit::Heart);
+        let mut game = crimson_heart_game(
+            vec![king],
+            vec![
+                Jokers::TheJoker(TheJoker::default()),
+                Jokers::Juggler(Juggler::default()),
+            ],
+        );
+        game.hands_played_this_round = 1;
+
+        let mut first = game.clone();
+        first.reroll_boss_hand_debuff();
+        let mut second = game.clone();
+        second.reroll_boss_hand_debuff();
+
+        assert_eq!(
+            first.debuffed_joker_ids(),
+            second.debuffed_joker_ids(),
+            "the same hand must pick the same Joker"
+        );
+        assert_eq!(first.debuffed_joker_ids().len(), 1);
+        let chosen = *first.debuffed_joker_ids().iter().next().unwrap();
+        assert!(game
+            .jokers
+            .iter()
+            .any(|joker| joker.instance_id() == chosen));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn test_debuffed_jokers_round_trip_through_json() {
+        let king = Card::new(Value::King, Suit::Heart);
+        let mut game = crimson_heart_game(vec![king], vec![Jokers::TheJoker(TheJoker::default())]);
+        game.set_debuffed_jokers([game.jokers[0].instance_id()].into_iter().collect());
+
+        let json = game.to_json().expect("serialize");
+        let restored = Game::from_json(&json).expect("deserialize");
+
+        assert_eq!(restored.debuffed_joker_ids(), game.debuffed_joker_ids());
+        let score = restored.calc_score_pure(&[king]).expect("legal play");
+        assert_eq!(score.score, 15.0);
+    }
+
+    #[test]
+    fn test_crimson_heart_rerolls_after_a_played_hand() {
+        let king = Card::new(Value::King, Suit::Heart);
+        let mut game = crimson_heart_game(
+            vec![king],
+            vec![
+                Jokers::TheJoker(TheJoker::default()),
+                Jokers::Juggler(Juggler::default()),
+            ],
+        );
+        game.required_score_override = Some(100_000);
+        game.plays = 3;
+        game.available = Available::from_cards(vec![(king, true)]);
+        game.hands_played_this_round = 0;
+
+        game.handle_action(Action::Play()).expect("play");
+
+        assert_eq!(game.hands_played_this_round, 1);
+        assert_eq!(game.debuffed_joker_ids().len(), 1);
+        let chosen = *game.debuffed_joker_ids().iter().next().unwrap();
+        assert!(game
+            .jokers
+            .iter()
+            .any(|joker| joker.instance_id() == chosen));
+    }
+
+    #[test]
+    fn test_clear_blind_drops_the_disabled_joker() {
+        let king = Card::new(Value::King, Suit::Heart);
+        let mut game = crimson_heart_game(vec![king], vec![Jokers::TheJoker(TheJoker::default())]);
+        game.set_debuffed_jokers([game.jokers[0].instance_id()].into_iter().collect());
+
+        game.clear_blind();
+
+        assert!(game.debuffed_joker_ids().is_empty());
+    }
+
+    #[test]
+    fn test_crimson_heart_reroll_rebuilds_registry_without_manual_register() {
+        use crate::joker::{FacelessJoker, FourFingers, GreedyJoker};
+        use std::sync::{Arc, Mutex};
+
+        // Greedy Joker's OnCardScored effect drops out when it is disabled.
+        let mut greedy = crimson_heart_game(
+            vec![Card::new(Value::King, Suit::Diamond)],
+            vec![Jokers::GreedyJoker(GreedyJoker::default())],
+        );
+        assert_eq!(greedy.effect_registry.on_card_scored.len(), 1);
+        greedy.reroll_boss_hand_debuff();
+        assert_eq!(greedy.debuffed_joker_ids().len(), 1);
+        assert!(greedy.effect_registry.on_card_scored.is_empty());
+
+        // Faceless Joker's OnDiscard effect drops out.
+        let mut faceless = crimson_heart_game(
+            vec![Card::new(Value::King, Suit::Heart)],
+            vec![Jokers::FacelessJoker(FacelessJoker::default())],
+        );
+        assert_eq!(faceless.effect_registry.on_discard.len(), 1);
+        faceless.reroll_boss_hand_debuff();
+        assert!(faceless.effect_registry.on_discard.is_empty());
+
+        // Four Fingers' rule flag drops out.
+        let mut four = crimson_heart_game(
+            vec![Card::new(Value::King, Suit::Club)],
+            vec![Jokers::FourFingers(FourFingers::default())],
+        );
+        assert!(four
+            .effect_registry
+            .rule_flags
+            .contains(&RuleFlag::FourFingers));
+        four.reroll_boss_hand_debuff();
+        assert!(!four
+            .effect_registry
+            .rule_flags
+            .contains(&RuleFlag::FourFingers));
+
+        // No current Joker registers OnPlay/OnRoundEnd, so seed stale entries
+        // to prove the reroll rebuild clears those vectors too.
+        let mut stale = crimson_heart_game(
+            vec![Card::new(Value::King, Suit::Spade)],
+            vec![Jokers::TheJoker(TheJoker::default())],
+        );
+        stale
+            .effect_registry
+            .on_play
+            .push(Effects::OnPlay(Arc::new(Mutex::new(
+                |_: &mut Game, _: MadeHand| {},
+            ))));
+        stale
+            .effect_registry
+            .on_round_end
+            .push(Effects::OnRoundEnd(Arc::new(Mutex::new(|_: &mut Game| {}))));
+        stale.reroll_boss_hand_debuff();
+        assert!(stale.effect_registry.on_play.is_empty());
+        assert!(stale.effect_registry.on_round_end.is_empty());
+    }
+
+    #[test]
+    fn test_crimson_heart_discard_draw_rerolls_and_rebuilds_registry() {
+        use crate::joker::GreedyJoker;
+
+        let card = Card::new(Value::King, Suit::Diamond);
+        let mut game = crimson_heart_game(
+            vec![card],
+            vec![
+                Jokers::GreedyJoker(GreedyJoker::default()),
+                Jokers::Juggler(Juggler::default()),
+            ],
+        );
+        let greedy_id = game.jokers[0].instance_id();
+        let juggler_id = game.jokers[1].instance_id();
+        game.set_debuffed_jokers([greedy_id].into_iter().collect());
+        assert!(game.is_joker_debuffed(greedy_id));
+        assert!(game.effect_registry.on_card_scored.is_empty());
+        assert_eq!(game.joker_hand_delta(), 1, "Juggler is still active");
+
+        game.handle_action(Action::SelectCard(card))
+            .expect("select card");
+        game.handle_action(Action::Discard()).expect("discard");
+
+        assert!(game.debuffed_joker_ids().contains(&juggler_id));
+        assert!(!game.debuffed_joker_ids().contains(&greedy_id));
+        assert!(!game.is_joker_debuffed(greedy_id));
+        assert_eq!(game.effect_registry.on_card_scored.len(), 1);
+        assert_eq!(game.joker_hand_delta(), 0, "Juggler is now disabled");
+    }
+
+    #[test]
+    fn test_crimson_heart_reroll_never_repeats_previous_joker() {
+        use crate::joker::GreedyJoker;
+
+        let mut game = crimson_heart_game(
+            Vec::new(),
+            vec![
+                Jokers::TheJoker(TheJoker::default()),
+                Jokers::Juggler(Juggler::default()),
+                Jokers::GreedyJoker(GreedyJoker::default()),
+            ],
+        );
+        let first = game.jokers[0].instance_id();
+        game.set_debuffed_jokers([first].into_iter().collect());
+        let mut previous = first;
+        for _ in 0..5 {
+            game.reroll_boss_hand_debuff();
+            assert_eq!(
+                game.debuffed_joker_ids().len(),
+                1,
+                "Crimson Heart disables exactly one Joker"
+            );
+            let chosen = *game.debuffed_joker_ids().iter().next().unwrap();
+            assert_ne!(chosen, previous, "must exclude the previous choice");
+            previous = chosen;
+        }
+    }
+
+    #[test]
+    fn test_crimson_heart_luchador_disable_reenables_debuffed_joker() {
+        use crate::joker::{GreedyJoker, Luchador};
+
+        let card = Card::new(Value::King, Suit::Diamond);
+        let mut game = crimson_heart_game(
+            vec![card],
+            vec![
+                Jokers::GreedyJoker(GreedyJoker::default()),
+                Jokers::Luchador(Luchador::default()),
+            ],
+        );
+        let greedy_id = game.jokers[0].instance_id();
+        game.set_debuffed_jokers([greedy_id].into_iter().collect());
+        assert!(game.is_joker_debuffed(greedy_id));
+        assert!(game.effect_registry.on_card_scored.is_empty());
+
+        game.sell_joker(1).expect("sell luchador");
+
+        assert!(game.boss_disabled_by_luchador);
+        assert_eq!(game.active_boss(), None);
+        assert!(!game.is_joker_debuffed(greedy_id));
+        assert!(game.debuffed_joker_ids().is_empty());
+        assert_eq!(game.effect_registry.on_card_scored.len(), 1);
+    }
+
+    #[test]
+    fn test_crimson_heart_chicot_disable_reenables_debuffed_joker() {
+        use crate::joker::{Chicot, GreedyJoker};
+
+        let card = Card::new(Value::King, Suit::Diamond);
+        let mut game = crimson_heart_game(
+            vec![card],
+            vec![Jokers::GreedyJoker(GreedyJoker::default())],
+        );
+        let greedy_id = game.jokers[0].instance_id();
+        game.set_debuffed_jokers([greedy_id].into_iter().collect());
+        assert!(game.is_joker_debuffed(greedy_id));
+
+        // Chicot joins mid-round; registration rebuilds and the boss is disabled.
+        assert!(game.add_owned_joker(Jokers::Chicot(Chicot::default())));
+
+        assert_eq!(game.active_boss(), None);
+        assert!(!game.is_joker_debuffed(greedy_id));
+        assert_eq!(game.effect_registry.on_card_scored.len(), 1);
+    }
+
+    #[test]
+    fn test_crimson_heart_sell_joker_gates_on_sell_effect() {
+        use crate::joker::{GreedyJoker, Luchador};
+
+        let mut game = crimson_heart_game(
+            Vec::new(),
+            vec![
+                Jokers::Luchador(Luchador::default()),
+                Jokers::GreedyJoker(GreedyJoker::default()),
+            ],
+        );
+        let luchador_id = game.jokers[0].instance_id();
+        game.set_debuffed_jokers([luchador_id].into_iter().collect());
+        assert!(game.is_joker_debuffed(luchador_id));
+
+        game.sell_joker(0).expect("sell disabled luchador");
+
+        assert!(!game.boss_disabled_by_luchador);
+        assert_eq!(game.active_boss(), Some(BossBlind::CrimsonHeart));
+        assert!(game.debuffed_joker_ids().is_empty());
+    }
+
+    #[test]
+    fn test_crimson_heart_pure_and_calc_score_agree_before_and_after_reroll() {
+        use crate::joker::{GreedyJoker, ScaryFace};
+
+        let card = Card::new(Value::King, Suit::Diamond);
+        let mut game = crimson_heart_game(
+            vec![card],
+            vec![
+                Jokers::GreedyJoker(GreedyJoker::default()),
+                Jokers::ScaryFace(ScaryFace::default()),
+            ],
+        );
+        let greedy_id = game.jokers[0].instance_id();
+
+        let direct_score = |game: &Game| {
+            let made = SelectHand::new(vec![card])
+                .best_hand_with_rules(game.hand_rules())
+                .expect("made hand");
+            let mut scoring = game.clone();
+            scoring.available = Available::from_cards(
+                game.available
+                    .cards()
+                    .iter()
+                    .map(|c| (*c, c.id == card.id))
+                    .collect(),
+            );
+            scoring.plays = game.plays.saturating_sub(1);
+            scoring.calc_score(made) as f64
+        };
+
+        game.set_debuffed_jokers([greedy_id].into_iter().collect());
+        let pure_before = game.calc_score_pure(&[card]).expect("pure").score;
+        let calc_before = direct_score(&game);
+        assert_eq!(pure_before, calc_before);
+        // Greedy disabled, Scary Face enabled: 45 chips * 1 mult.
+        assert_eq!(pure_before, 45.0);
+
+        game.reroll_boss_hand_debuff();
+        let pure_after = game.calc_score_pure(&[card]).expect("pure").score;
+        let calc_after = direct_score(&game);
+        assert_eq!(pure_after, calc_after);
+        // Greedy enabled, Scary Face disabled: 15 chips * (1 + 3) mult.
+        assert_eq!(pure_after, 60.0);
     }
 }

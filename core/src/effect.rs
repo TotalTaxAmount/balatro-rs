@@ -110,6 +110,11 @@ impl EffectRegistry {
         self.on_event.clear();
         self.rule_flags.clear();
         for j in jokers {
+            // A disabled Joker (Crimson Heart) keeps its slot but none of
+            // its abilities register.
+            if game.is_joker_debuffed(j.instance_id()) {
+                continue;
+            }
             for e in j.effects(game) {
                 match e {
                     Effects::OnPlay(_) => self.on_play.push(e),
