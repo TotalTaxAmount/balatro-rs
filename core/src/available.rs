@@ -1,19 +1,50 @@
 use crate::action::{MoveDirection, SortBy};
-use crate::card::{Card, Enhancement, Suit};
+use crate::card::{Card, Enhancement, Suit, Value};
 use crate::error::GameError;
 use itertools::Itertools;
 use std::cmp::Ordering;
 
-fn suit_order(card: &Card) -> u8 {
-    if card.enhancement == Some(Enhancement::Wild) {
-        return 4;
+/// Mirrors `Card:get_nominal` from the Balatro client. The suit term is
+/// scaled by 1000 for suit sorts. Stone cards set the scale negative, which
+/// reverses the suit contribution (diamonds first, spades last) while the
+/// rank term still raises the value.
+fn client_nominal(card: &Card, suit_sort: bool) -> f64 {
+    let mut mult = if suit_sort { 1000.0 } else { 1.0 };
+    if card.enhancement == Some(Enhancement::Stone) {
+        mult = -1000.0;
     }
-    match card.suit {
-        Suit::Spade => 0,
-        Suit::Heart => 1,
-        Suit::Club => 2,
-        Suit::Diamond => 3,
-    }
+    let (nominal, face) = match card.value {
+        Value::Two => (2.0, 0.0),
+        Value::Three => (3.0, 0.0),
+        Value::Four => (4.0, 0.0),
+        Value::Five => (5.0, 0.0),
+        Value::Six => (6.0, 0.0),
+        Value::Seven => (7.0, 0.0),
+        Value::Eight => (8.0, 0.0),
+        Value::Nine => (9.0, 0.0),
+        Value::Ten => (10.0, 0.0),
+        Value::Jack => (10.0, 0.1),
+        Value::Queen => (10.0, 0.2),
+        Value::King => (10.0, 0.3),
+        Value::Ace => (11.0, 0.4),
+    };
+    let (suit, suit_original) = match card.suit {
+        Suit::Diamond => (0.01, 0.001),
+        Suit::Club => (0.02, 0.002),
+        Suit::Heart => (0.03, 0.003),
+        Suit::Spade => (0.04, 0.004),
+    };
+    // `unique_val` breaks exact ties by creation order; `card.id` is the
+    // client's monotonically increasing creation id (`sort_id`).
+    let unique = 1.0 - card.id as f64 / 1_603_301.0;
+    nominal + suit * mult + suit_original * 0.0001 * mult + face + 0.000001 * unique
+}
+
+fn compare_nominal(a: &Card, b: &Card, suit_sort: bool) -> Ordering {
+    client_nominal(b, suit_sort)
+        .partial_cmp(&client_nominal(a, suit_sort))
+        .unwrap_or(Ordering::Equal)
+        .then_with(|| a.id.cmp(&b.id))
 }
 
 /// Available is the set of cards drawn from deck and available for
@@ -134,26 +165,13 @@ impl Available {
     }
 
     fn sort_by_rank(&mut self) {
-        self.cards.sort_by(|(a, _), (b, _)| {
-            let a_stone = a.enhancement == Some(Enhancement::Stone);
-            let b_stone = b.enhancement == Some(Enhancement::Stone);
-            match (a_stone, b_stone) {
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                _ => b
-                    .value
-                    .cmp(&a.value)
-                    .then_with(|| suit_order(a).cmp(&suit_order(b))),
-            }
-        });
+        self.cards
+            .sort_by(|(a, _), (b, _)| compare_nominal(a, b, false));
     }
 
     fn sort_by_suit(&mut self) {
-        self.cards.sort_by(|(a, _), (b, _)| {
-            suit_order(a)
-                .cmp(&suit_order(b))
-                .then_with(|| b.value.cmp(&a.value))
-        });
+        self.cards
+            .sort_by(|(a, _), (b, _)| compare_nominal(a, b, true));
     }
 
     pub fn cards(&self) -> Vec<Card> {
@@ -216,43 +234,78 @@ mod tests {
         assert!(res.is_err());
     }
 
+    fn card(value: Value, suit: Suit, id: usize) -> Card {
+        let mut card = Card::new(value, suit);
+        card.id = id;
+        card
+    }
+
+    fn deck_with_ties() -> Vec<Card> {
+        let mut seven_spade_wild = card(Value::Seven, Suit::Spade, 10);
+        seven_spade_wild.enhancement = Some(Enhancement::Wild);
+        let mut seven_heart_wild = card(Value::Seven, Suit::Heart, 11);
+        seven_heart_wild.enhancement = Some(Enhancement::Wild);
+        let mut seven_club_wild = card(Value::Seven, Suit::Club, 13);
+        seven_club_wild.enhancement = Some(Enhancement::Wild);
+        let mut seven_diamond_wild = card(Value::Seven, Suit::Diamond, 14);
+        seven_diamond_wild.enhancement = Some(Enhancement::Wild);
+
+        let mut stones: Vec<Card> = [
+            (Value::Five, Suit::Diamond, 16),
+            (Value::Ace, Suit::Club, 17),
+            (Value::Queen, Suit::Club, 18),
+            (Value::Five, Suit::Club, 19),
+            (Value::Five, Suit::Heart, 20),
+            (Value::Five, Suit::Spade, 21),
+        ]
+        .into_iter()
+        .map(|(value, suit, id)| {
+            let mut card = card(value, suit, id);
+            card.enhancement = Some(Enhancement::Stone);
+            card
+        })
+        .collect();
+
+        let mut cards = vec![
+            seven_spade_wild,
+            seven_heart_wild,
+            card(Value::Seven, Suit::Club, 12),
+            seven_club_wild,
+            seven_diamond_wild,
+            card(Value::Eight, Suit::Diamond, 15),
+            card(Value::Seven, Suit::Club, 22),
+        ];
+        cards.append(&mut stones);
+        cards
+    }
+
     #[test]
     fn test_sort_by_rank() {
-        let two = Card::new(Value::Two, Suit::Heart);
-        let ace = Card::new(Value::Ace, Suit::Spade);
-        let king = Card::new(Value::King, Suit::Diamond);
-        let mut stone = Card::new(Value::Five, Suit::Club);
-        stone.enhancement = Some(Enhancement::Stone);
-
         let mut a = Available::default();
-        a.extend(vec![two, stone, king, ace]);
+        a.extend(deck_with_ties());
         a.sort(SortBy::Rank);
 
-        let cards = a.cards();
-        assert_eq!(cards[0].value, Value::Ace);
-        assert_eq!(cards[1].value, Value::King);
-        assert_eq!(cards[2].value, Value::Two);
-        assert_eq!(cards[3].enhancement, Some(Enhancement::Stone));
+        // Client order: 8D, wild 7S/7H, the three 7C by creation id, wild 7D,
+        // then Stone cards (diamond first because the suit term is negated).
+        let ids: Vec<usize> = a.cards().iter().map(|card| card.id).collect();
+        assert_eq!(
+            ids,
+            vec![15, 10, 11, 12, 13, 22, 14, 16, 17, 18, 19, 20, 21]
+        );
     }
 
     #[test]
     fn test_sort_by_suit() {
-        let spade = Card::new(Value::Two, Suit::Spade);
-        let heart = Card::new(Value::King, Suit::Heart);
-        let club = Card::new(Value::Ace, Suit::Club);
-        let diamond = Card::new(Value::Three, Suit::Diamond);
-        let mut wild = Card::new(Value::Five, Suit::Heart);
-        wild.enhancement = Some(Enhancement::Wild);
-
         let mut a = Available::default();
-        a.extend(vec![diamond, wild, club, heart, spade]);
+        a.extend(deck_with_ties());
         a.sort(SortBy::Suit);
 
-        let cards = a.cards();
-        assert_eq!(cards[0].suit, Suit::Spade);
-        assert_eq!(cards[1].suit, Suit::Heart);
-        assert_eq!(cards[2].suit, Suit::Club);
-        assert_eq!(cards[3].suit, Suit::Diamond);
-        assert_eq!(cards[4].enhancement, Some(Enhancement::Wild));
+        // Wild cards stay in their printed suit group, and Stone cards sort
+        // last with the negated suit order (diamonds, clubs, hearts, spades).
+        let ids: Vec<usize> = a.cards().iter().map(|card| card.id).collect();
+        assert_eq!(
+            ids,
+            vec![10, 11, 12, 13, 22, 15, 14, 16, 17, 18, 19, 20, 21]
+        );
     }
 }
