@@ -1,7 +1,7 @@
 use crate::action::{Action, MoveDirection};
 use crate::ante::Ante;
 use crate::available::Available;
-use crate::card::{card_display, Card, Edition, Enhancement, Seal, Suit};
+use crate::card::{card_display, Card, Edition, Enhancement, Seal, Suit, Value};
 use crate::config::{Config, RngMode};
 use crate::consumable::Consumable;
 use crate::deck::Deck;
@@ -224,6 +224,14 @@ pub struct Game {
     /// Card id forced to stay selected each hand (Cerulean Bell).
     #[cfg_attr(feature = "serde", serde(default))]
     pub forced_card_id: Option<usize>,
+    /// Card ids whose identities are hidden from the player (face-down hand,
+    /// draw pile, or discard pile). Keyed by id so flags survive dealing,
+    /// drawing, and sorting.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) hidden_cards: HashSet<usize>,
+    /// Joker instance ids whose identities are hidden (face-down lineup).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) hidden_jokers: HashSet<usize>,
 
     // --- Run statistics / lifecycle tracking ---
     #[cfg_attr(feature = "serde", serde(default))]
@@ -399,6 +407,8 @@ impl Game {
             debuffed_jokers: HashSet::new(),
             played_this_ante: HashSet::new(),
             forced_card_id: None,
+            hidden_cards: HashSet::new(),
+            hidden_jokers: HashSet::new(),
             total_hands_played: 0,
             hands_played_this_round: 0,
             skips: 0,
@@ -643,6 +653,9 @@ impl Game {
         self.boss_start_most_played_hand = None;
         self.forced_card_id = None;
         self.mouth_only_hand = None;
+        // Hidden flags are observation state for the round being cleared.
+        self.hidden_cards.clear();
+        self.hidden_jokers.clear();
         self.set_debuffed_jokers(HashSet::new());
         self.deck.append(&mut self.discarded);
         self.deck.extend(self.available.cards());
@@ -2436,6 +2449,83 @@ impl Game {
         self.debuffed_cards = ids;
     }
 
+    /// Whether the card's identity is hidden from the player.
+    pub fn is_card_hidden(&self, id: usize) -> bool {
+        self.hidden_cards.contains(&id)
+    }
+
+    /// Whether the Joker's identity is hidden from the player.
+    pub fn is_joker_hidden(&self, instance_id: usize) -> bool {
+        self.hidden_jokers.contains(&instance_id)
+    }
+
+    pub fn hidden_card_ids(&self) -> &HashSet<usize> {
+        &self.hidden_cards
+    }
+
+    pub fn hidden_joker_ids(&self) -> &HashSet<usize> {
+        &self.hidden_jokers
+    }
+
+    pub fn has_hidden_cards(&self) -> bool {
+        !self.hidden_cards.is_empty()
+    }
+
+    pub fn has_hidden_jokers(&self) -> bool {
+        !self.hidden_jokers.is_empty()
+    }
+
+    pub fn set_hidden_cards(&mut self, ids: HashSet<usize>) {
+        self.hidden_cards = ids;
+    }
+
+    pub fn set_hidden_jokers(&mut self, ids: HashSet<usize>) {
+        self.hidden_jokers = ids;
+    }
+
+    pub fn hide_card(&mut self, id: usize) {
+        self.hidden_cards.insert(id);
+    }
+
+    pub fn hide_joker(&mut self, instance_id: usize) {
+        self.hidden_jokers.insert(instance_id);
+    }
+
+    /// Reveal a card; returns whether it was hidden.
+    pub fn reveal_card(&mut self, id: usize) -> bool {
+        self.hidden_cards.remove(&id)
+    }
+
+    /// Reveal a Joker; returns whether it was hidden.
+    pub fn reveal_joker(&mut self, instance_id: usize) -> bool {
+        self.hidden_jokers.remove(&instance_id)
+    }
+
+    /// Clone for planner use with hidden hand identities replaced by a fixed
+    /// unknown placeholder. Card ids and hidden flags are preserved so
+    /// index-based plans still apply to the true game. Draw-pile composition
+    /// and Joker identities stay visible: the player knows the deck's contents
+    /// and the Joker set; only hidden hand values are secret.
+    pub fn masked_for_planner(&self) -> Game {
+        let mut masked = self.clone();
+        for id in self.hidden_cards.iter().copied() {
+            masked.available.mutate_card(id, |card| {
+                // No "unknown" rank/suit exists in the model, so every masked
+                // card becomes the same low-information placeholder.
+                *card = Card {
+                    value: Value::Two,
+                    suit: Suit::Spade,
+                    id: card.id,
+                    edition: Edition::Base,
+                    enhancement: None,
+                    seal: None,
+                    bonus_chips: 0,
+                };
+            });
+        }
+        masked
+    }
+
     pub fn set_debuffed_jokers(&mut self, ids: HashSet<usize>) {
         self.debuffed_jokers = ids;
         // Keep the registry authoritative: callers should never need a
@@ -3245,6 +3335,8 @@ impl Game {
                 self.ante_current = ante_next;
                 self.blind = None;
                 self.debuffed_cards.clear();
+                self.hidden_cards.clear();
+                self.hidden_jokers.clear();
                 self.set_debuffed_jokers(HashSet::new());
                 self.played_this_ante.clear();
                 self.boss_start_most_played_hand = None;
@@ -4107,6 +4199,106 @@ mod tests {
         // all cards return to deck, available is empty
         assert_eq!(g.deck.len(), 52);
         assert_eq!(g.available.cards().len(), 0);
+    }
+
+    #[test]
+    fn test_hidden_cards_survive_deal_draw_and_sort() {
+        let mut g = Game::default();
+        g.start();
+        g.stage = Stage::Blind(Blind::Small);
+        g.blind = Some(Blind::Small);
+
+        g.deal();
+        let hidden: Vec<usize> = g.available.cards().iter().take(2).map(|c| c.id).collect();
+        for id in &hidden {
+            g.hide_card(*id);
+        }
+        // Flags are keyed by id, so a redeal keeps them even as positions move.
+        g.deal();
+        for id in &hidden {
+            assert!(g.is_card_hidden(*id));
+        }
+
+        // A flagged draw-pile card stays hidden when it is drawn.
+        g.available.empty();
+        let next = g.deck.cards()[0];
+        g.hide_card(next.id);
+        g.draw(1);
+        assert!(g.is_card_hidden(next.id));
+        assert!(g.available.cards().iter().any(|card| card.id == next.id));
+
+        g.handle_action(Action::SortHand(crate::action::SortBy::Rank))
+            .expect("sort in a blind");
+        for id in g.hidden_card_ids() {
+            assert!(g.is_card_hidden(*id));
+        }
+        assert!(g.is_card_hidden(next.id));
+    }
+
+    #[test]
+    fn test_hidden_jokers_survive_draw_and_sort() {
+        let mut g = Game::default();
+        g.start();
+        g.stage = Stage::Blind(Blind::Small);
+        g.blind = Some(Blind::Small);
+        g.jokers.push(Jokers::TheJoker(TheJoker::default()));
+        g.register_jokers();
+        let id = g.jokers[0].instance_id();
+        g.hide_joker(id);
+
+        g.deal();
+        g.draw(1);
+        g.handle_action(Action::SortHand(crate::action::SortBy::Suit))
+            .expect("sort in a blind");
+
+        assert!(g.is_joker_hidden(id));
+        assert_eq!(g.hidden_joker_ids().len(), 1);
+        assert!(g.reveal_joker(id));
+        assert!(!g.is_joker_hidden(id));
+        assert!(!g.reveal_joker(id));
+    }
+
+    #[test]
+    fn test_masked_for_planner_hides_identity_and_keeps_position() {
+        let mut g = Game::default();
+        g.stage = Stage::Blind(Blind::Small);
+        g.blind = Some(Blind::Small);
+        let mut ace = Card::new(Value::Ace, Suit::Heart);
+        ace.enhancement = Some(Enhancement::Gold);
+        ace.edition = Edition::Foil;
+        let two = Card::new(Value::Two, Suit::Club);
+        g.available.extend(vec![ace, two]);
+        g.hide_card(ace.id);
+
+        let masked = g.masked_for_planner();
+        let masked_card = masked.available.cards()[0];
+        assert_eq!(masked_card.id, ace.id);
+        assert!(masked.is_card_hidden(ace.id));
+        assert_eq!(masked_card.value, Value::Two);
+        assert_eq!(masked_card.suit, Suit::Spade);
+        assert_eq!(masked_card.enhancement, None);
+        assert_eq!(masked_card.edition, Edition::Base);
+        assert_eq!(masked_card.seal, None);
+        // Visible cards and the original game are untouched.
+        assert_eq!(masked.available.cards()[1], two);
+        assert_eq!(g.available.cards()[0].value, Value::Ace);
+    }
+
+    #[test]
+    fn test_clear_blind_clears_hidden_state() {
+        let mut g = Game::default();
+        g.start();
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        g.available.extend(vec![ace]);
+        g.hide_card(ace.id);
+        g.jokers.push(Jokers::TheJoker(TheJoker::default()));
+        g.register_jokers();
+        let id = g.jokers[0].instance_id();
+        g.hide_joker(id);
+
+        g.clear_blind();
+        assert!(!g.is_card_hidden(ace.id));
+        assert!(!g.is_joker_hidden(id));
     }
 
     #[test]
