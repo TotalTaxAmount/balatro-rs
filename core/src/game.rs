@@ -655,7 +655,7 @@ impl Game {
         self.mouth_only_hand = None;
         // Hidden flags are observation state for the round being cleared.
         self.hidden_cards.clear();
-        self.hidden_jokers.clear();
+        self.reveal_hidden_jokers();
         self.set_debuffed_jokers(HashSet::new());
         self.deck.append(&mut self.discarded);
         self.deck.extend(self.available.cards());
@@ -1068,6 +1068,16 @@ impl Game {
     }
 
     pub fn register_jokers(&mut self) {
+        // Amber Acorn stops hiding Jokers as soon as the boss is disabled
+        // (Chicot held, Luchador sold, a sale). The client flips them face-up
+        // on `Blind:disable` and keeps the shuffled order. Scope the check to
+        // Amber so generic hidden-Joker flags from other sources survive.
+        if self.current_boss == Some(BossBlind::AmberAcorn)
+            && !self.hidden_jokers.is_empty()
+            && self.active_boss() != Some(BossBlind::AmberAcorn)
+        {
+            self.reveal_hidden_jokers();
+        }
         let jokers = self.jokers.clone();
         self.effect_registry.register_jokers(jokers, &self.clone());
         self.backend.set_showman(self.has_showman());
@@ -2497,6 +2507,9 @@ impl Game {
     /// Disable the active Boss Blind as a sale would (Verdant Leaf scaffolding).
     pub fn set_boss_disabled_by_sale(&mut self, disabled: bool) {
         self.boss_disabled_by_sale = disabled;
+        if disabled {
+            self.reveal_hidden_jokers();
+        }
     }
 
     pub fn set_debuffed_cards(&mut self, ids: HashSet<usize>) {
@@ -2553,6 +2566,43 @@ impl Game {
     /// Reveal a Joker; returns whether it was hidden.
     pub fn reveal_joker(&mut self, instance_id: usize) -> bool {
         self.hidden_jokers.remove(&instance_id)
+    }
+
+    /// Reveal every face-down Joker. The client's `Blind:disable` flips Jokers
+    /// face-up without restoring the pre-blind order, so the current lineup
+    /// order is deliberately kept.
+    pub fn reveal_hidden_jokers(&mut self) {
+        self.hidden_jokers.clear();
+    }
+
+    /// Amber Acorn's blind-start effect. Every Joker is flipped face down and
+    /// the lineup is shuffled.
+    ///
+    /// The client calls `G.jokers:shuffle('aajk')` three times when there is
+    /// more than one Joker. A single uniform Fisher-Yates shuffle here is
+    /// distributionally equivalent (both produce a uniform permutation) but
+    /// not seed-identical, so same-seed live/sim Joker orders will differ.
+    /// The original order is deliberately not recorded: the client never
+    /// restores it.
+    fn apply_amber_acorn(&mut self) {
+        if self.jokers.is_empty() {
+            return;
+        }
+        let ids: Vec<usize> = self
+            .jokers
+            .iter()
+            .map(|joker| joker.instance_id())
+            .collect();
+        self.hidden_jokers.extend(ids);
+        if self.jokers.len() > 1 {
+            for index in (1..self.jokers.len()).rev() {
+                let swap = self.backend.roll_int(0, index as u32) as usize;
+                self.jokers.swap(index, swap);
+            }
+            // Blueprint/Brainstorm resolve their copied effect by position in
+            // `self.jokers`, so the cached registry must be rebuilt.
+            self.register_jokers();
+        }
     }
 
     /// Clone for planner use with hidden hand identities replaced by a fixed
@@ -3275,6 +3325,12 @@ impl Game {
             // The Ox compares against the most-played type as it stood when the
             // boss was selected, so snapshot before this round's plays.
             self.boss_start_most_played_hand = Some(self.most_played_hand_rank());
+            // Amber Acorn flips every Joker face down and shuffles the lineup
+            // at blind start. The player keeps the Joker set but not the
+            // positions.
+            if self.active_boss() == Some(BossBlind::AmberAcorn) {
+                self.apply_amber_acorn();
+            }
         }
         // Per-round resources are set here, at the start of the round, not
         // only in `clear_blind` at the end of the previous one — anything
@@ -3390,7 +3446,7 @@ impl Game {
                 self.blind = None;
                 self.debuffed_cards.clear();
                 self.hidden_cards.clear();
-                self.hidden_jokers.clear();
+                self.reveal_hidden_jokers();
                 self.set_debuffed_jokers(HashSet::new());
                 self.played_this_ante.clear();
                 self.boss_start_most_played_hand = None;
@@ -4348,6 +4404,132 @@ mod tests {
         g.clear_blind();
         assert!(!g.is_card_hidden(ace.id));
         assert!(!g.is_joker_hidden(id));
+    }
+
+    // --- Amber Acorn ---
+
+    /// A fresh Boss-select state with three distinct Jokers and a fixed RNG.
+    fn amber_acorn_game(seed: u64) -> Game {
+        let mut g = Game::default();
+        g.start();
+        let ids = ["j_joker", "j_greedy_joker", "j_lusty_joker"];
+        g.jokers = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let mut joker = Jokers::from_id(id).expect("known joker");
+                joker.set_instance_id(index + 1);
+                joker
+            })
+            .collect();
+        g.register_jokers();
+        g.current_boss = Some(BossBlind::AmberAcorn);
+        g.blind = Some(Blind::Big);
+        g.stage = Stage::PreBlind();
+        g.reseed(seed);
+        g
+    }
+
+    fn joker_order(game: &Game) -> Vec<usize> {
+        game.jokers
+            .iter()
+            .map(|joker| joker.instance_id())
+            .collect()
+    }
+
+    #[test]
+    fn test_amber_acorn_hides_all_jokers_and_may_reorder() {
+        let mut reordered = false;
+        for seed in 0..64 {
+            let mut g = amber_acorn_game(seed);
+            let before = joker_order(&g);
+            g.select_blind(Blind::Boss).expect("boss blind");
+
+            // Every Joker is face down and the lineup is the same set.
+            assert_eq!(g.hidden_joker_ids().len(), before.len());
+            for id in &before {
+                assert!(g.is_joker_hidden(*id), "seed {seed}: joker {id} visible");
+            }
+            let after = joker_order(&g);
+            let mut sorted_before = before.clone();
+            sorted_before.sort_unstable();
+            let mut sorted_after = after.clone();
+            sorted_after.sort_unstable();
+            assert_eq!(sorted_after, sorted_before);
+            reordered |= after != before;
+        }
+        assert!(
+            reordered,
+            "the backend shuffle should reorder at least one seeded lineup"
+        );
+    }
+
+    #[test]
+    fn test_amber_acorn_no_jokers_does_not_panic() {
+        let mut g = Game::default();
+        g.start();
+        g.current_boss = Some(BossBlind::AmberAcorn);
+        g.blind = Some(Blind::Big);
+        g.stage = Stage::PreBlind();
+        g.select_blind(Blind::Boss).expect("boss blind");
+
+        assert!(g.jokers.is_empty());
+        assert!(!g.has_hidden_jokers());
+        assert!(g.hidden_joker_ids().is_empty());
+    }
+
+    #[test]
+    fn test_other_bosses_do_not_hide_jokers() {
+        let mut g = amber_acorn_game(1);
+        g.current_boss = Some(BossBlind::Club);
+        g.select_blind(Blind::Boss).expect("boss blind");
+
+        assert!(!g.has_hidden_jokers());
+        assert!(g.hidden_joker_ids().is_empty());
+    }
+
+    #[test]
+    fn test_amber_acorn_reveal_keeps_the_shuffled_order() {
+        // Blind clear.
+        let mut cleared = amber_acorn_game(7);
+        cleared.select_blind(Blind::Boss).expect("boss blind");
+        assert!(cleared.has_hidden_jokers());
+        let shuffled = joker_order(&cleared);
+        cleared.clear_blind();
+        assert!(!cleared.has_hidden_jokers());
+        assert_eq!(joker_order(&cleared), shuffled);
+
+        // Sale-disabled boss.
+        let mut sold = amber_acorn_game(7);
+        sold.select_blind(Blind::Boss).expect("boss blind");
+        let shuffled = joker_order(&sold);
+        sold.set_boss_disabled_by_sale(true);
+        assert!(!sold.has_hidden_jokers());
+        assert_eq!(joker_order(&sold), shuffled);
+
+        // Luchador sold during the blind.
+        let mut luchador = amber_acorn_game(7);
+        luchador.select_blind(Blind::Boss).expect("boss blind");
+        let shuffled = joker_order(&luchador);
+        luchador
+            .jokers
+            .push(Jokers::Luchador(balatro_types::joker::Luchador::default()));
+        luchador.register_jokers();
+        let luchador_index = luchador.jokers.len() - 1;
+        luchador.sell_joker(luchador_index).expect("sell luchador");
+        assert!(!luchador.has_hidden_jokers());
+        assert_eq!(joker_order(&luchador), shuffled);
+
+        // Chicot acquired mid-blind disables the boss immediately.
+        let mut chicot = amber_acorn_game(7);
+        chicot.select_blind(Blind::Boss).expect("boss blind");
+        let shuffled = joker_order(&chicot);
+        chicot
+            .jokers
+            .push(Jokers::Chicot(balatro_types::joker::Chicot::default()));
+        chicot.register_jokers();
+        assert!(!chicot.has_hidden_jokers());
+        assert_eq!(&joker_order(&chicot)[..shuffled.len()], &shuffled[..]);
     }
 
     // --- The Fish / The House / The Mark / The Wheel ---

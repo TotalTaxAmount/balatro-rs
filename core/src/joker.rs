@@ -920,8 +920,10 @@ impl JokerEffects for Jokers {
             Self::Luchador(_) => {
                 fn apply(g: &mut Game) {
                     g.boss_disabled_by_luchador = true;
-                    // Disabling the boss also ends Crimson Heart's choice and
-                    // clears card debuffs imported from the client's boss.
+                    // Disabling the boss also flips face-down Jokers face-up
+                    // (Amber Acorn) and ends Crimson Heart's choice; the
+                    // shuffled Joker order is kept.
+                    g.reveal_hidden_jokers();
                     g.set_debuffed_jokers(HashSet::new());
                     g.debuffed_cards.clear();
                 }
