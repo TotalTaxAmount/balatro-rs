@@ -1147,7 +1147,7 @@ fn diet_cola_grants_double_tag_on_sell() {
     add(&mut g, Jokers::DietCola(DietCola::default()));
     register(&mut g);
     g.sell_joker(0).expect("sale");
-    assert!(g.tags.contains(&crate::tag::Tag::Double));
+    assert!(g.tags.iter().any(|tag| tag.tag == crate::tag::Tag::Double));
 }
 
 #[test]

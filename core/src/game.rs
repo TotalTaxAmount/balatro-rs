@@ -8,7 +8,7 @@ use crate::deck::Deck;
 use crate::effect::{EffectRegistry, Effects, GameEvent, RuleFlag};
 use crate::error::GameError;
 use crate::hand::{HandRules, MadeHand, SelectHand};
-use crate::joker::{joker_display, JokerEffects, JokerState, Jokers, Rarity};
+use crate::joker::{joker_display, JokerEffects, JokerState, Jokers, Rarity, Stickers};
 use crate::pack::{OpenPackState, Pack, PackCategory, PackContent};
 use crate::planet::{Planetarium, Planets};
 use crate::rank::HandRank;
@@ -17,7 +17,7 @@ use crate::score::{ScoreSource, ScoreStep, ScoreTrace};
 use crate::shop::{Shop, ShopContext};
 use crate::spectral::SpectralEffect;
 use crate::stage::{Blind, BlindExt, End, Stage};
-use crate::tag::Tag;
+use crate::tag::{Tag, TagInstance};
 use crate::tarot::{Tarot, TarotEffect};
 use crate::voucher::{Voucher, Vouchers};
 
@@ -115,9 +115,40 @@ pub struct Game {
     pub deck: Deck,
     pub available: Available,
     pub discarded: Vec<Card>,
-    pub tags: Vec<Tag>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub tags: Vec<TagInstance>,
     pub small_blind_tag: Tag,
     pub big_blind_tag: Tag,
+    // Pending tag effects consumed when the next shop is generated (1.3b).
+    // They are set here so the state is observable before shop entry.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub next_shop_forced_rarities: Vec<Rarity>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub next_shop_free_initial: bool,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub next_shop_free_joker_editions: Vec<Edition>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub next_shop_extra_vouchers: usize,
+    /// Categories whose next packs are free: Standard/Charm/Meteor/Buffoon
+    /// are the Mega variants, Ethereal is a normal Spectral pack.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub next_shop_free_packs: Vec<PackCategory>,
+    /// D6 tag: rerolls in the next shop start at $0.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub next_shop_free_rerolls: bool,
+    /// Coupon tag: Jokers and Consumables in the next shop's initial stock
+    /// are free.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub next_shop_coupon: bool,
+    /// Juggle tag: temporary hand-size bonus for exactly the next played
+    /// round. Applied by `hand_size` while in a blind and cleared by
+    /// `clear_blind`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub next_round_hand_size_bonus: usize,
+    /// Run-level unused-discard total for the Garbage tag. Updated when a
+    /// blind round ends, before `clear_blind` resets the round counter.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub unused_discards: usize,
     pub blind: Option<Blind>,
     #[cfg_attr(feature = "serde", serde(default))]
     pub current_boss: Option<BossBlind>,
@@ -387,6 +418,15 @@ impl Game {
             tags: Vec::new(),
             small_blind_tag: Tag::Uncommon,
             big_blind_tag: Tag::Uncommon,
+            next_shop_forced_rarities: Vec::new(),
+            next_shop_free_initial: false,
+            next_shop_free_joker_editions: Vec::new(),
+            next_shop_extra_vouchers: 0,
+            next_shop_free_packs: Vec::new(),
+            next_shop_free_rerolls: false,
+            next_shop_coupon: false,
+            next_round_hand_size_bonus: 0,
+            unused_discards: 0,
             action_history: Vec::new(),
             vouchers: Vouchers::new(),
             voucher_ante: None,
@@ -549,8 +589,15 @@ impl Game {
             self.vouchers.hand_size_bonus() as isize + self.joker_hand_delta(),
         )
         .min(self.config.available_max);
-        if self.active_boss() == Some(BossBlind::Manacle) {
+        let base = if self.active_boss() == Some(BossBlind::Manacle) {
             base.saturating_sub(1)
+        } else {
+            base
+        };
+        // Juggle is a one-round bonus. It only takes effect while a blind is
+        // being played and `clear_blind` removes it at the end of that round.
+        if self.stage.is_blind() {
+            base + self.next_round_hand_size_bonus
         } else {
             base
         }
@@ -669,6 +716,11 @@ impl Game {
     }
 
     pub(crate) fn clear_blind(&mut self) {
+        // The Garbage tag pays for discards left unused across the whole run.
+        // The round's remaining discards are still live here; `clear_blind`
+        // is what resets them, so settle the run counter first.
+        self.unused_discards += self.discards_remaining;
+        self.next_round_hand_size_bonus = 0;
         self.score = self.config.base_score;
         self.plays = self.plays_per_round();
         self.discards_remaining = self.discards_per_round();
@@ -2802,33 +2854,119 @@ impl Game {
         Ok(reward)
     }
 
-    fn apply_tag(&mut self, tag: Tag) {
-        match tag {
-            Tag::Uncommon => {}
-            Tag::Rare => {}
-            Tag::Negative => {}
-            Tag::Foil => {}
-            Tag::Holographic => {}
-            Tag::Polychrome => {}
-            Tag::Investment => {}
-            Tag::Voucher => {}
-            Tag::Boss => {}
-            Tag::Standard => {}
-            Tag::Charm => {}
-            Tag::Meteor => {}
-            Tag::Buffoon => {}
-            Tag::Handy => {}
-            Tag::Garbage => {}
-            Tag::Ethereal => {}
-            Tag::Coupon => {}
+    fn apply_tag(&mut self, instance: TagInstance) {
+        match instance.tag {
+            // Next-shop Joker rarity guarantees. Multiple tags are queued so
+            // the 1.3b generator can honour every one.
+            Tag::Uncommon => self.next_shop_forced_rarities.push(Rarity::Uncommon),
+            Tag::Rare => self.next_shop_forced_rarities.push(Rarity::Rare),
+            // Free, edition-bearing Joker. Keep the edition in the queue; the
+            // shop generator decides which slot becomes that Joker.
+            Tag::Negative => self.next_shop_free_joker_editions.push(Edition::Negative),
+            Tag::Foil => self.next_shop_free_joker_editions.push(Edition::Foil),
+            Tag::Holographic => self
+                .next_shop_free_joker_editions
+                .push(Edition::Holographic),
+            Tag::Polychrome => self.next_shop_free_joker_editions.push(Edition::Polychrome),
+            // Investment's client rule is a free initial shop after the Boss
+            // Blind. `blind` still holds Small/Big at cash-out, but a cleared
+            // Boss advances the ante and clears it to `None`. Requiring Boss
+            // when a blind is present (and accepting `None` as "boss finished
+            // or unknown") matches both cases. If the state cannot tell, the
+            // flag is set and 1.3b consumes it.
+            Tag::Investment => {
+                if self.blind.is_none() || self.blind == Some(Blind::Boss) {
+                    self.next_shop_free_initial = true;
+                }
+            }
+            Tag::Voucher => self.next_shop_extra_vouchers += 1,
+            // Reroll the upcoming Boss Blind, never to the one already set.
+            Tag::Boss => {
+                let ante = self.ante_current.as_i32();
+                let current = self.current_boss;
+                for _ in 0..64 {
+                    let candidate = self.backend.draw_boss(ante);
+                    if Some(candidate) != current {
+                        self.current_boss = Some(candidate);
+                        break;
+                    }
+                }
+            }
+            // Free pack vouchers. Standard/Charm/Meteor/Buffoon are Mega
+            // packs; Ethereal is a normal Spectral pack. Sizes are fixed by
+            // the tag itself and consumed by 1.3b.
+            Tag::Standard => self.next_shop_free_packs.push(PackCategory::Standard),
+            Tag::Charm => self.next_shop_free_packs.push(PackCategory::Arcana),
+            Tag::Meteor => self.next_shop_free_packs.push(PackCategory::Celestial),
+            Tag::Buffoon => self.next_shop_free_packs.push(PackCategory::Buffoon),
+            Tag::Ethereal => self.next_shop_free_packs.push(PackCategory::Spectral),
+            // Immediate money tags.
+            Tag::Handy => self.money += self.total_hands_played,
+            Tag::Garbage => self.money += self.unused_discards,
+            Tag::Speed => self.money += 5 * self.skips,
+            Tag::Economy => {
+                let bonus = self.money.min(40);
+                self.money += bonus;
+            }
+            // Double is a meta-tag: it duplicated the tag added after it and
+            // is consumed by `add_tag`. Applying it does nothing by itself.
             Tag::Double => {}
-            Tag::Juggle => {}
-            Tag::D6 => {}
-            Tag::TopUp => {}
-            Tag::Speed => {}
-            Tag::Orbital => {}
-            Tag::Economy => {}
+            Tag::Juggle => self.next_round_hand_size_bonus += 3,
+            Tag::D6 => self.next_shop_free_rerolls = true,
+            Tag::TopUp => {
+                let ante = self.ante_current.as_i32();
+                let prob_mult = self.prob_mult;
+                for _ in 0..2 {
+                    if self.jokers.len() >= self.joker_slots() {
+                        break;
+                    }
+                    let exclude = self.jokers.clone();
+                    let mut joker =
+                        self.backend
+                            .gen_joker_of_rarity(ante, prob_mult, &exclude, Rarity::Common);
+                    // Top-up Jokers never carry an edition or sticker.
+                    joker.set_edition(Edition::Base);
+                    joker.set_stickers(Stickers::default());
+                    initialize_new_joker(&mut joker);
+                    if !self.add_owned_joker(joker) {
+                        break;
+                    }
+                }
+            }
+            Tag::Orbital => {
+                let hand = instance
+                    .orbital_hand
+                    .unwrap_or_else(|| self.most_played_hand_rank());
+                for _ in 0..3 {
+                    self.planetarium.level_up(hand);
+                }
+            }
+            // Coupon only covers the initial Joker/Consumable stock; it is
+            // kept separate from Investment, which also covers packs.
+            Tag::Coupon => self.next_shop_coupon = true,
         }
+    }
+
+    /// Bank a tag, resolving Double in the client's order: every Double
+    /// already in the bank is consumed and the newly added tag is stored once
+    /// per Double plus once for itself, orbital data included. Adding Double
+    /// itself never duplicates.
+    pub(crate) fn add_tag(&mut self, instance: TagInstance) {
+        if instance.tag != Tag::Double {
+            let doubles = self
+                .tags
+                .iter()
+                .filter(|banked| banked.tag == Tag::Double)
+                .count();
+            if doubles > 0 {
+                self.tags.retain(|banked| banked.tag != Tag::Double);
+                for _ in 0..=doubles {
+                    self.tags.push(instance);
+                }
+                return;
+            }
+        }
+        self.tags.push(instance);
     }
 
     fn cashout(&mut self) -> Result<(), GameError> {
@@ -3414,7 +3552,14 @@ impl Game {
         let tag = self
             .skip_tag(blind)
             .expect("blind is not Boss, checked above");
-        self.tags.push(tag);
+        let mut instance = TagInstance::new(tag);
+        // A skip-generated Orbital has no client ability to copy. Freeze the
+        // hand currently shown as the tag target; the live import supplies
+        // the real target when the client exposes it.
+        if tag == Tag::Orbital {
+            instance.orbital_hand = Some(self.most_played_hand_rank());
+        }
+        self.add_tag(instance);
         Ok(())
     }
 
@@ -8166,7 +8311,7 @@ mod tests {
         g.start();
         let expected = g.small_blind_tag;
         g.skip_blind(Blind::Small).expect("skip small blind");
-        assert_eq!(g.tags[0], expected);
+        assert_eq!(g.tags[0].tag, expected);
     }
 
     #[test]
@@ -8218,7 +8363,7 @@ mod tests {
         g.start();
         let expected = g.small_blind_tag;
         g.skip_blind(Blind::Small).expect("skip small blind");
-        assert_eq!(g.tags, vec![expected]);
+        assert_eq!(g.tags, vec![TagInstance::new(expected)]);
     }
 
     #[test]
@@ -8227,7 +8372,7 @@ mod tests {
             stage: Stage::PostBlind(),
             ..Default::default()
         };
-        g.tags = vec![Tag::Handy, Tag::Garbage];
+        g.tags = vec![Tag::Handy.into(), Tag::Garbage.into()];
         g.cashout().expect("cashout");
         assert!(g.tags.is_empty());
     }
@@ -8236,7 +8381,7 @@ mod tests {
     fn test_finish_pack_does_not_touch_tags() {
         let mut g = Game::default();
         g.start();
-        g.tags = vec![Tag::Handy];
+        g.tags = vec![Tag::Handy.into()];
         g.open_pack = Some(OpenPackState {
             picks_remaining: 1,
             description: String::new(),
@@ -8244,7 +8389,7 @@ mod tests {
         });
         g.stage = Stage::PackOpen();
         g.skip_pack().expect("skip pack");
-        assert_eq!(g.tags, vec![Tag::Handy]);
+        assert_eq!(g.tags, vec![Tag::Handy.into()]);
     }
 
     #[test]
@@ -9827,5 +9972,314 @@ mod tests {
         .required_score();
         assert!(target.is_finite());
         assert!(score < target, "1e140 is below the ante-30 boss target");
+    }
+
+    // --- Tag behavior (one test per tag) ---
+
+    fn apply_tag(g: &mut Game, tag: Tag) {
+        g.apply_tag(TagInstance::new(tag));
+    }
+
+    #[test]
+    fn tag_uncommon_queues_forced_uncommon_rarity() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Uncommon);
+        assert_eq!(g.next_shop_forced_rarities, vec![Rarity::Uncommon]);
+    }
+
+    #[test]
+    fn tag_rare_queues_forced_rare_rarity() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Rare);
+        assert_eq!(g.next_shop_forced_rarities, vec![Rarity::Rare]);
+    }
+
+    #[test]
+    fn tag_negative_queues_free_negative_joker() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Negative);
+        assert_eq!(g.next_shop_free_joker_editions, vec![Edition::Negative]);
+    }
+
+    #[test]
+    fn tag_foil_queues_free_foil_joker() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Foil);
+        assert_eq!(g.next_shop_free_joker_editions, vec![Edition::Foil]);
+    }
+
+    #[test]
+    fn tag_holographic_queues_free_holographic_joker() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Holographic);
+        assert_eq!(g.next_shop_free_joker_editions, vec![Edition::Holographic]);
+    }
+
+    #[test]
+    fn tag_polychrome_queues_free_polychrome_joker() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Polychrome);
+        assert_eq!(g.next_shop_free_joker_editions, vec![Edition::Polychrome]);
+    }
+
+    #[test]
+    fn tag_investment_sets_free_initial_shop_after_boss() {
+        // A cleared Boss leaves `blind` None (the ante advanced), while a
+        // direct PostBlind state may still say Boss.
+        for blind in [None, Some(Blind::Boss)] {
+            let mut g = Game::default();
+            g.blind = blind;
+            apply_tag(&mut g, Tag::Investment);
+            assert!(g.next_shop_free_initial, "blind {blind:?}");
+        }
+
+        // After Small/Big there was no Boss, so the tag does not set it.
+        let mut g = Game::default();
+        g.blind = Some(Blind::Big);
+        apply_tag(&mut g, Tag::Investment);
+        assert!(!g.next_shop_free_initial);
+    }
+
+    #[test]
+    fn tag_voucher_adds_a_voucher_slot() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Voucher);
+        assert_eq!(g.next_shop_extra_vouchers, 1);
+    }
+
+    #[test]
+    fn tag_boss_rerolls_the_upcoming_boss() {
+        let mut g = Game::default();
+        let before = g.current_boss;
+        apply_tag(&mut g, Tag::Boss);
+        assert!(g.current_boss.is_some());
+        assert_ne!(g.current_boss, before);
+    }
+
+    #[test]
+    fn tag_standard_queues_a_free_mega_standard_pack() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Standard);
+        assert_eq!(g.next_shop_free_packs, vec![PackCategory::Standard]);
+    }
+
+    #[test]
+    fn tag_charm_queues_a_free_mega_arcana_pack() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Charm);
+        assert_eq!(g.next_shop_free_packs, vec![PackCategory::Arcana]);
+    }
+
+    #[test]
+    fn tag_meteor_queues_a_free_mega_celestial_pack() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Meteor);
+        assert_eq!(g.next_shop_free_packs, vec![PackCategory::Celestial]);
+    }
+
+    #[test]
+    fn tag_buffoon_queues_a_free_mega_buffoon_pack() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Buffoon);
+        assert_eq!(g.next_shop_free_packs, vec![PackCategory::Buffoon]);
+    }
+
+    #[test]
+    fn tag_handy_pays_one_dollar_per_hand_played() {
+        let mut g = Game::default();
+        g.money = 0;
+        g.total_hands_played = 7;
+        apply_tag(&mut g, Tag::Handy);
+        assert_eq!(g.money, 7);
+    }
+
+    #[test]
+    fn tag_garbage_pays_one_dollar_per_unused_discard() {
+        let mut g = Game::default();
+        g.money = 0;
+        g.unused_discards = 4;
+        apply_tag(&mut g, Tag::Garbage);
+        assert_eq!(g.money, 4);
+    }
+
+    #[test]
+    fn tag_ethereal_queues_a_free_spectral_pack() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Ethereal);
+        assert_eq!(g.next_shop_free_packs, vec![PackCategory::Spectral]);
+    }
+
+    #[test]
+    fn tag_coupon_marks_initial_shop_jokers_and_consumables_free() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Coupon);
+        assert!(g.next_shop_coupon);
+    }
+
+    #[test]
+    fn tag_double_is_inert_when_applied() {
+        let mut g = Game::default();
+        g.money = 12;
+        apply_tag(&mut g, Tag::Double);
+        assert_eq!(g.money, 12);
+        assert!(g.next_shop_forced_rarities.is_empty());
+        assert!(g.tags.is_empty());
+    }
+
+    #[test]
+    fn tag_juggle_queues_three_extra_hand_cards() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::Juggle);
+        assert_eq!(g.next_round_hand_size_bonus, 3);
+    }
+
+    #[test]
+    fn tag_d6_makes_next_shop_rerolls_free() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::D6);
+        assert!(g.next_shop_free_rerolls);
+    }
+
+    #[test]
+    fn tag_top_up_spawns_two_common_jokers_with_no_stickers() {
+        let mut g = Game::default();
+        apply_tag(&mut g, Tag::TopUp);
+        assert_eq!(g.jokers.len(), 2);
+        assert!(g.jokers.iter().all(|j| j.edition() == Edition::Base));
+        assert!(g.jokers.iter().all(|j| j.stickers() == Stickers::default()));
+    }
+
+    #[test]
+    fn tag_speed_pays_five_dollars_per_skip() {
+        let mut g = Game::default();
+        g.money = 0;
+        g.skips = 3;
+        apply_tag(&mut g, Tag::Speed);
+        assert_eq!(g.money, 15);
+    }
+
+    #[test]
+    fn tag_orbital_upgrades_the_named_hand_by_three_levels() {
+        let mut g = Game::default();
+        let before = g.planetarium.level(HandRank::Flush).level;
+        g.apply_tag(TagInstance::orbital(HandRank::Flush));
+        assert_eq!(g.planetarium.level(HandRank::Flush).level, before + 3);
+    }
+
+    #[test]
+    fn tag_orbital_falls_back_to_the_most_played_hand() {
+        let mut g = Game::default();
+        g.planetarium.play(HandRank::OnePair);
+        g.planetarium.play(HandRank::OnePair);
+        let before = g.planetarium.level(HandRank::OnePair).level;
+        apply_tag(&mut g, Tag::Orbital);
+        assert_eq!(g.planetarium.level(HandRank::OnePair).level, before + 3);
+    }
+
+    #[test]
+    fn tag_economy_doubles_money_capped_at_forty() {
+        let mut g = Game::default();
+        g.money = 100;
+        apply_tag(&mut g, Tag::Economy);
+        assert_eq!(g.money, 140);
+
+        let mut g = Game::default();
+        g.money = 12;
+        apply_tag(&mut g, Tag::Economy);
+        assert_eq!(g.money, 24);
+    }
+
+    // --- Tag chains, Double, and timing ---
+
+    #[test]
+    fn double_duplicates_the_next_tag_including_orbital_data() {
+        let mut g = Game::default();
+        // Two Double tags produce two extra copies of the next tag.
+        g.add_tag(TagInstance::new(Tag::Double));
+        g.add_tag(TagInstance::new(Tag::Double));
+        g.add_tag(TagInstance::orbital(HandRank::Flush));
+
+        assert_eq!(g.tags.len(), 3);
+        assert!(g
+            .tags
+            .iter()
+            .all(|t| t.tag == Tag::Orbital && t.orbital_hand == Some(HandRank::Flush)));
+        assert!(g.tags.iter().all(|t| t.tag != Tag::Double));
+
+        // A second Double banks normally and is never duplicated by itself.
+        g.add_tag(TagInstance::new(Tag::Double));
+        assert_eq!(g.tags.len(), 4);
+        assert_eq!(g.tags[3].tag, Tag::Double);
+    }
+
+    #[test]
+    fn multi_tag_chain_pays_in_tag_order_before_shop_entry() {
+        let mut g = Game {
+            stage: Stage::PostBlind(),
+            ..Default::default()
+        };
+        g.money = 0;
+        g.total_hands_played = 4;
+        g.unused_discards = 2;
+        g.skips = 3;
+        g.tags = vec![
+            Tag::Handy.into(),
+            Tag::Garbage.into(),
+            Tag::Speed.into(),
+            Tag::Economy.into(),
+        ];
+
+        g.cashout().expect("cashout");
+
+        // Handy +4, Garbage +2, Speed +15, then Economy doubles 21 -> 42.
+        assert_eq!(g.money, 42);
+        assert!(g.tags.is_empty());
+        assert_eq!(g.stage, Stage::Shop());
+    }
+
+    #[test]
+    fn cashout_applies_immediate_tags_before_shop_generation() {
+        let mut g = Game {
+            stage: Stage::PostBlind(),
+            ..Default::default()
+        };
+        g.money = 10;
+        g.reward = 5;
+        g.total_hands_played = 3;
+        g.tags = vec![Tag::Handy.into()];
+
+        g.cashout().expect("cashout");
+
+        assert_eq!(g.money, 18, "Handy $3 + reward $5 on top of $10");
+        assert_eq!(g.stage, Stage::Shop());
+        assert!(g.tags.is_empty());
+    }
+
+    #[test]
+    fn juggle_affects_exactly_one_round() {
+        let mut g = Game::default();
+        g.start();
+        let base = g.hand_size();
+        apply_tag(&mut g, Tag::Juggle);
+
+        g.select_blind(Blind::Small).expect("select small");
+        assert_eq!(g.hand_size(), base + 3);
+        assert_eq!(g.available.cards().len(), base + 3);
+
+        g.clear_blind();
+        assert_eq!(g.next_round_hand_size_bonus, 0);
+        assert_eq!(g.hand_size(), base);
+    }
+
+    #[test]
+    fn skip_grants_the_blind_tag_and_banks_it_for_cashout() {
+        let mut g = Game::default();
+        g.start();
+        g.small_blind_tag = Tag::Speed;
+        g.skip_blind(Blind::Small).expect("skip small");
+
+        assert_eq!(g.skips, 1);
+        assert_eq!(g.tags, vec![TagInstance::new(Tag::Speed)]);
+        assert_eq!(g.stage, Stage::PreBlind());
     }
 }

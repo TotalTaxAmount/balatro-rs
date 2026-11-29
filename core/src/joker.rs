@@ -2169,7 +2169,7 @@ impl JokerEffects for Jokers {
             }
             Self::DietCola(_) => {
                 fn apply(g: &mut Game) {
-                    g.tags.push(Tag::Double);
+                    g.add_tag(Tag::Double.into());
                 }
                 vec![Effects::OnSell(Arc::new(Mutex::new(apply)))]
             }
