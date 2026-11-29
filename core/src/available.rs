@@ -47,6 +47,26 @@ fn compare_nominal(a: &Card, b: &Card, suit_sort: bool) -> Ordering {
         .then_with(|| a.id.cmp(&b.id))
 }
 
+/// Return `cards` in the client's hand-sort order without mutating them.
+///
+/// This is the public counterpart to [`Available::sort`] for callers that do
+/// not own an `Available` (for example belief-state sampling in the parent
+/// crate). Both paths share [`compare_nominal`], so they cannot drift.
+pub fn sort_by_client(cards: &[Card], sort_by: SortBy) -> Vec<Card> {
+    let suit_sort = matches!(sort_by, SortBy::Suit);
+    let mut sorted = cards.to_vec();
+    sorted.sort_by(|a, b| compare_nominal(a, b, suit_sort));
+    sorted
+}
+
+/// Return the ids of `cards` in the client's hand-sort order.
+pub fn sorted_ids(cards: &[Card], sort_by: SortBy) -> Vec<usize> {
+    sort_by_client(cards, sort_by)
+        .iter()
+        .map(|card| card.id)
+        .collect()
+}
+
 /// Available is the set of cards drawn from deck and available for
 /// moving, selecting, playing and discarding.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -316,5 +336,23 @@ mod tests {
             ids,
             vec![10, 11, 12, 13, 22, 15, 14, 16, 17, 18, 19, 20, 21]
         );
+    }
+
+    #[test]
+    fn test_public_sort_helpers_match_available_sort() {
+        for sort_by in [SortBy::Rank, SortBy::Suit] {
+            let cards = deck_with_ties();
+
+            let mut available = Available::default();
+            available.extend(cards.clone());
+            available.sort(sort_by);
+            let expected = available.cards();
+
+            assert_eq!(sort_by_client(&cards, sort_by), expected);
+            assert_eq!(
+                sorted_ids(&cards, sort_by),
+                expected.iter().map(|card| card.id).collect::<Vec<_>>()
+            );
+        }
     }
 }
