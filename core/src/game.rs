@@ -1195,6 +1195,12 @@ impl Game {
         &self.debuffed_jokers
     }
 
+    /// Card ids explicitly debuffed by the client (The Pillar's previously
+    /// played cards, modded bosses, etc.).
+    pub fn debuffed_card_ids(&self) -> &HashSet<usize> {
+        &self.debuffed_cards
+    }
+
     /// Card ids played during the current ante (Small/Big/Boss).
     pub fn played_this_ante(&self) -> &HashSet<usize> {
         &self.played_this_ante
