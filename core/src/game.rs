@@ -723,6 +723,36 @@ impl Game {
         }
     }
 
+    /// Whether a card drawn into the hand stays face-down (`Blind:stay_flipped`
+    /// in `blind.lua`). Only hand draws are affected; cards already face-down
+    /// in the deck or discard pile are outside this model.
+    fn stay_flipped(&mut self, card: &Card) -> bool {
+        let Some(boss) = self.active_boss() else {
+            return false;
+        };
+        match boss {
+            // Client rolls `pseudorandom(pseudoseed('wheel')) < normal/7`.
+            // The backend roll is distributionally equivalent and lets
+            // `prob_mult`/Oops All 6s follow the existing probability model.
+            BossBlind::Wheel => self.prob_roll(1, 7),
+            // The sim has no `discards_used`, so derive it from the round's
+            // starting allowance. The Hook does not spend discards and The
+            // Water zeroes them; neither shares a round with The House.
+            BossBlind::House => {
+                let used = self
+                    .discards_per_round()
+                    .saturating_sub(self.discards_remaining);
+                self.hands_played_this_round == 0 && used == 0
+            }
+            BossBlind::Mark => self.is_face_card(card),
+            // `Blind:press_play` sets `prepped` for The Fish; the client clears
+            // it on the next draw-to-hand, so this approximates the post-play
+            // replacement draw (and also hides discards after a play).
+            BossBlind::Fish => self.hands_played_this_round > 0,
+            _ => false,
+        }
+    }
+
     // draw from deck to available
     fn draw(&mut self, count: usize) {
         // Normal draws never exceed hand size. Serpent explicitly forces
@@ -733,7 +763,22 @@ impl Game {
             self.hand_size()
         };
         let room = limit.saturating_sub(self.available.cards().len());
-        self.available.extend(self.deck.draw(count.min(room)));
+        let drawn = self.deck.draw(count.min(room));
+        // Entering the hand flips a card face-up unless the boss makes it stay
+        // flipped. This also drops the face-down flag the live import gives
+        // every deck card, so only boss-hidden hand cards remain flagged.
+        let flips: Vec<(usize, bool)> = drawn
+            .iter()
+            .map(|card| (card.id, self.stay_flipped(card)))
+            .collect();
+        for (id, stay_flipped) in flips {
+            if stay_flipped {
+                self.hide_card(id);
+            } else {
+                self.reveal_card(id);
+            }
+        }
+        self.available.extend(drawn);
         // Crimson Heart re-rolls on every draw-to-hand (deal, play replacement,
         // discard replacement, and draw effects), not just after a play.
         self.reroll_boss_hand_debuff();
@@ -828,6 +873,10 @@ impl Game {
         if clear_blind {
             self.handle_round_end();
         }
+        // Played cards flip face-up as they leave the hand.
+        for card in &scored.all {
+            self.reveal_card(card.id);
+        }
         self.discarded.extend(self.available.selected());
         self.available.remove_selected();
         // The client refills to the hand limit after a hand resolves. This
@@ -878,6 +927,11 @@ impl Game {
             self.discards_remaining -= 1;
         }
         self.discarded.extend(cards.iter().copied());
+        // Discarded cards (including The Hook's and other boss discards) flip
+        // face-up as they leave the hand.
+        for card in &cards {
+            self.reveal_card(card.id);
+        }
         self.total_cards_discarded += cards.len();
         let ids: Vec<usize> = cards.iter().map(|card| card.id).collect();
         let removed = self.available.remove_cards(&ids);
@@ -4202,7 +4256,7 @@ mod tests {
     }
 
     #[test]
-    fn test_hidden_cards_survive_deal_draw_and_sort() {
+    fn test_hidden_cards_survive_sort_and_reveal_on_plain_draw() {
         let mut g = Game::default();
         g.start();
         g.stage = Stage::Blind(Blind::Small);
@@ -4213,26 +4267,21 @@ mod tests {
         for id in &hidden {
             g.hide_card(*id);
         }
-        // Flags are keyed by id, so a redeal keeps them even as positions move.
-        g.deal();
+        // Flags are keyed by id, so sorting keeps them even as positions move.
+        g.handle_action(Action::SortHand(crate::action::SortBy::Rank))
+            .expect("sort in a blind");
         for id in &hidden {
             assert!(g.is_card_hidden(*id));
         }
 
-        // A flagged draw-pile card stays hidden when it is drawn.
+        // Entering the hand without a boss that keeps cards down flips the
+        // card face-up, so a face-down draw-pile flag does not carry over.
         g.available.empty();
         let next = g.deck.cards()[0];
         g.hide_card(next.id);
         g.draw(1);
-        assert!(g.is_card_hidden(next.id));
+        assert!(!g.is_card_hidden(next.id));
         assert!(g.available.cards().iter().any(|card| card.id == next.id));
-
-        g.handle_action(Action::SortHand(crate::action::SortBy::Rank))
-            .expect("sort in a blind");
-        for id in g.hidden_card_ids() {
-            assert!(g.is_card_hidden(*id));
-        }
-        assert!(g.is_card_hidden(next.id));
     }
 
     #[test]
@@ -4299,6 +4348,256 @@ mod tests {
         g.clear_blind();
         assert!(!g.is_card_hidden(ace.id));
         assert!(!g.is_joker_hidden(id));
+    }
+
+    // --- The Fish / The House / The Mark / The Wheel ---
+
+    fn hidden_boss_game(boss: BossBlind, deck: Vec<Card>) -> Game {
+        let mut g = Game {
+            current_boss: Some(boss),
+            blind: Some(Blind::Boss),
+            stage: Stage::Blind(Blind::Boss),
+            ..Default::default()
+        };
+        g.required_score_override = Some(1_000_000);
+        g.plays = 4;
+        g.discards_remaining = g.discards_per_round();
+        g.deck = Deck::from_cards(deck);
+        g.available.empty();
+        g
+    }
+
+    fn flat_deck(n: usize, value: Value, suit: Suit) -> Vec<Card> {
+        (0..n).map(|_| Card::new(value, suit)).collect()
+    }
+
+    #[test]
+    fn test_fish_hides_only_replacement_draws_after_a_play() {
+        let mut g = hidden_boss_game(BossBlind::Fish, flat_deck(20, Value::Two, Suit::Club));
+        g.draw(g.hand_size());
+        assert!(
+            g.hidden_card_ids().is_empty(),
+            "the opening deal is face-up"
+        );
+
+        // A discard before any played hand does not set `prepped`.
+        let discarded = g.available.cards()[0];
+        g.select_card(discarded).expect("select discards");
+        let discard_draw = g.deck.cards()[0].id;
+        g.discard_selected().expect("can discard");
+        assert!(!g.is_card_hidden(discard_draw));
+        assert!(g.hidden_card_ids().is_empty());
+
+        // The first played hand turns `prepped` on, hiding replacements.
+        let played = g.available.cards()[0];
+        g.select_card(played).expect("select play");
+        let replacement = g.deck.cards()[0].id;
+        g.play_selected().expect("can play");
+        assert!(g.is_card_hidden(replacement));
+        assert_eq!(g.hidden_card_ids(), &HashSet::from([replacement]));
+
+        // Playing the hidden card reveals it; the next replacement is hidden.
+        let hidden_card = g
+            .available
+            .cards()
+            .into_iter()
+            .find(|card| card.id == replacement)
+            .expect("hidden replacement is in hand");
+        g.select_card(hidden_card).expect("select hidden card");
+        let next_replacement = g.deck.cards()[0].id;
+        g.play_selected().expect("can play hidden card");
+        assert!(!g.is_card_hidden(replacement));
+        assert!(g.is_card_hidden(next_replacement));
+    }
+
+    #[test]
+    fn test_house_hides_the_opening_deal_until_first_action() {
+        let mut g = hidden_boss_game(BossBlind::House, flat_deck(20, Value::Three, Suit::Diamond));
+        g.draw(g.hand_size());
+        assert!(
+            g.available
+                .cards()
+                .iter()
+                .all(|card| g.is_card_hidden(card.id)),
+            "the opening deal is hidden"
+        );
+
+        // Hidden flags are keyed by id, so sorting keeps them.
+        let hidden_before: HashSet<usize> = g.hidden_card_ids().clone();
+        g.handle_action(Action::SortHand(crate::action::SortBy::Rank))
+            .expect("sort in a blind");
+        assert_eq!(g.hidden_card_ids(), &hidden_before);
+
+        // A redeal with The House active hides the fresh hand too.
+        g.deal();
+        assert!(
+            g.available
+                .cards()
+                .iter()
+                .all(|card| g.is_card_hidden(card.id)),
+            "the redealt hand is hidden"
+        );
+
+        // The first discard ends the opening; replacements draw face-up.
+        let discarded = g.available.cards()[0];
+        g.select_card(discarded).expect("select discards");
+        let replacement = g.deck.cards()[0].id;
+        g.discard_selected().expect("can discard");
+        assert!(!g.is_card_hidden(discarded.id));
+        assert!(!g.is_card_hidden(replacement));
+        let hidden_in_hand = g
+            .available
+            .cards()
+            .into_iter()
+            .filter(|card| g.is_card_hidden(card.id))
+            .count();
+        assert_eq!(hidden_in_hand, 7);
+
+        // Playing a still-hidden card reveals it; its replacement is face-up.
+        let played = g.available.cards()[0];
+        assert!(g.is_card_hidden(played.id));
+        g.select_card(played).expect("select play");
+        let after_play = g.deck.cards()[0].id;
+        g.play_selected().expect("can play");
+        assert!(!g.is_card_hidden(played.id));
+        assert!(!g.is_card_hidden(after_play));
+
+        g.clear_blind();
+        assert!(g.hidden_card_ids().is_empty());
+    }
+
+    fn mark_deck() -> Vec<Card> {
+        vec![
+            Card::new(Value::Ace, Suit::Spade),
+            Card::new(Value::King, Suit::Heart),
+            Card::new(Value::Queen, Suit::Diamond),
+            Card::new(Value::Jack, Suit::Club),
+            Card::new(Value::Ten, Suit::Spade),
+            Card::new(Value::Nine, Suit::Heart),
+            Card::new(Value::Two, Suit::Diamond),
+            Card::new(Value::Three, Suit::Club),
+        ]
+    }
+
+    fn is_natural_face(card: &Card) -> bool {
+        matches!(card.value, Value::Jack | Value::Queen | Value::King)
+    }
+
+    #[test]
+    fn test_mark_hides_only_drawn_face_cards() {
+        let mut g = hidden_boss_game(BossBlind::Mark, mark_deck());
+        g.draw(8);
+        for card in g.available.cards() {
+            assert_eq!(
+                g.is_card_hidden(card.id),
+                is_natural_face(&card),
+                "{:?} of {:?}",
+                card.value,
+                card.suit
+            );
+        }
+    }
+
+    #[test]
+    fn test_mark_face_rules_follow_the_effect_registry() {
+        // Smeared Joker changes suits only, so it must not change face-ness.
+        let mut smeared = hidden_boss_game(BossBlind::Mark, mark_deck());
+        smeared
+            .jokers
+            .push(Jokers::SmearedJoker(crate::joker::SmearedJoker::default()));
+        smeared.register_jokers();
+        smeared.draw(8);
+        for card in smeared.available.cards() {
+            assert_eq!(smeared.is_card_hidden(card.id), is_natural_face(&card));
+        }
+
+        // Pareidolia (`AllCardsAreFace`) matches `card:is_face(true)`.
+        let mut pareidolia = hidden_boss_game(BossBlind::Mark, mark_deck());
+        pareidolia
+            .jokers
+            .push(Jokers::Pareidolia(crate::joker::Pareidolia::default()));
+        pareidolia.register_jokers();
+        pareidolia.draw(8);
+        assert_eq!(pareidolia.hidden_card_ids().len(), 8);
+    }
+
+    #[test]
+    fn test_wheel_hides_draws_by_probability_roll() {
+        // prob_mult 7 makes the 1/7 Wheel roll certain; 0 makes it impossible.
+        let mut always =
+            hidden_boss_game(BossBlind::Wheel, flat_deck(20, Value::Four, Suit::Heart));
+        always.prob_mult = 7;
+        always.draw(always.hand_size());
+        assert_eq!(always.hidden_card_ids().len(), always.hand_size());
+
+        let mut never = hidden_boss_game(BossBlind::Wheel, flat_deck(20, Value::Four, Suit::Heart));
+        never.prob_mult = 0;
+        never.draw(never.hand_size());
+        assert!(never.hidden_card_ids().is_empty());
+    }
+
+    #[test]
+    fn test_wheel_consumes_one_roll_per_drawn_card() {
+        let mut g = hidden_boss_game(BossBlind::Wheel, flat_deck(8, Value::Five, Suit::Club));
+        g.prob_mode = ProbMode::Scripted;
+        g.prob_script = vec![true, false, false, false, false, false, false, true];
+        g.prob_script_pos = 0;
+        g.draw(8);
+
+        let cards = g.available.cards();
+        assert!(g.is_card_hidden(cards[0].id));
+        for card in &cards[1..7] {
+            assert!(!g.is_card_hidden(card.id));
+        }
+        assert!(g.is_card_hidden(cards[7].id));
+    }
+
+    #[test]
+    fn test_disabled_boss_hides_nothing() {
+        let mut g = hidden_boss_game(BossBlind::Wheel, flat_deck(8, Value::Six, Suit::Spade));
+        g.prob_mult = 7;
+        g.boss_disabled_by_sale = true;
+        g.draw(8);
+        assert!(g.hidden_card_ids().is_empty());
+    }
+
+    #[test]
+    fn test_other_bosses_do_not_hide_hand_draws() {
+        let mut g = hidden_boss_game(BossBlind::Goad, flat_deck(8, Value::Queen, Suit::Spade));
+        g.prob_mult = 7;
+        g.draw(8);
+        assert!(g.hidden_card_ids().is_empty());
+    }
+
+    #[test]
+    fn test_hook_discards_reveal_hidden_held_cards() {
+        let ace = Card::new(Value::Ace, Suit::Heart);
+        let held: Vec<Card> = [
+            Value::Two,
+            Value::Three,
+            Value::Four,
+            Value::Five,
+            Value::Six,
+        ]
+        .into_iter()
+        .map(|value| Card::new(value, Suit::Diamond))
+        .collect();
+        let mut g = hook_game(&[ace], &held);
+        for card in &held {
+            g.hide_card(card.id);
+        }
+
+        g.play_selected().expect("can play");
+        let hooked: Vec<Card> = g
+            .discarded
+            .iter()
+            .filter(|card| held.iter().any(|held| held.id == card.id))
+            .copied()
+            .collect();
+        assert_eq!(hooked.len(), 2);
+        for card in hooked {
+            assert!(!g.is_card_hidden(card.id));
+        }
     }
 
     #[test]
