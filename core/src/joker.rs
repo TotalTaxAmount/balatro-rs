@@ -89,14 +89,14 @@ impl JokerEffects for Jokers {
         match self {
             Self::TheJoker(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
-                    g.mult += 4;
+                    g.mult += 4.0;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
             Self::GreedyJoker(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.matches_suit(&card, Suit::Diamond) {
-                        g.mult += 3;
+                        g.mult += 3.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -104,7 +104,7 @@ impl JokerEffects for Jokers {
             Self::LustyJoker(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.matches_suit(&card, Suit::Heart) {
-                        g.mult += 3;
+                        g.mult += 3.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -112,7 +112,7 @@ impl JokerEffects for Jokers {
             Self::WrathfulJoker(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.matches_suit(&card, Suit::Spade) {
-                        g.mult += 3;
+                        g.mult += 3.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -120,7 +120,7 @@ impl JokerEffects for Jokers {
             Self::GluttonousJoker(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.matches_suit(&card, Suit::Club) {
-                        g.mult += 3;
+                        g.mult += 3.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -128,7 +128,7 @@ impl JokerEffects for Jokers {
             Self::JollyJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand.hand.is_pair().is_some() {
-                        g.mult += 8
+                        g.mult += 8.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -136,7 +136,7 @@ impl JokerEffects for Jokers {
             Self::ZanyJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand.hand.is_three_of_kind().is_some() {
-                        g.mult += 12
+                        g.mult += 12.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -144,7 +144,7 @@ impl JokerEffects for Jokers {
             Self::MadJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand.hand.is_two_pair().is_some() {
-                        g.mult += 10
+                        g.mult += 10.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -152,7 +152,7 @@ impl JokerEffects for Jokers {
             Self::CrazyJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand_contains_straight(hand.rank) {
-                        g.mult += 12
+                        g.mult += 12.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -160,7 +160,7 @@ impl JokerEffects for Jokers {
             Self::DrollJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand_contains_flush(hand.rank) {
-                        g.mult += 10
+                        g.mult += 10.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -168,7 +168,7 @@ impl JokerEffects for Jokers {
             Self::SlyJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand.hand.is_pair().is_some() {
-                        g.chips += 50
+                        g.chips += 50.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -176,7 +176,7 @@ impl JokerEffects for Jokers {
             Self::WilyJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand.hand.is_three_of_kind().is_some() {
-                        g.chips += 100
+                        g.chips += 100.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -184,7 +184,7 @@ impl JokerEffects for Jokers {
             Self::CleverJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand.hand.is_two_pair().is_some() {
-                        g.chips += 80
+                        g.chips += 80.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -192,7 +192,7 @@ impl JokerEffects for Jokers {
             Self::DeviousJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand_contains_straight(hand.rank) {
-                        g.chips += 100
+                        g.chips += 100.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -200,7 +200,7 @@ impl JokerEffects for Jokers {
             Self::CraftyJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand_contains_flush(hand.rank) {
-                        g.chips += 80
+                        g.chips += 80.0
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -208,7 +208,7 @@ impl JokerEffects for Jokers {
             Self::HalfJoker(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
                     if hand.all.len() <= 3 {
-                        g.mult += 20;
+                        g.mult += 20.0;
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -236,21 +236,21 @@ impl JokerEffects for Jokers {
             }
             Self::Banner(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
-                    g.chips += 30 * g.discards();
+                    g.chips += (30 * g.discards()) as f64;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
             Self::MysticSummit(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
                     if g.discards() == 0 {
-                        g.mult += 15;
+                        g.mult += 15.0;
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
             Self::Supernova(_) => {
                 fn apply(g: &mut Game, hand: MadeHand) {
-                    g.mult += g.planetarium.level(hand.rank).plays;
+                    g.mult += g.planetarium.level(hand.rank).plays as f64;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -264,7 +264,7 @@ impl JokerEffects for Jokers {
                         g.consecutive_hands_without_face_card = 0;
                     } else {
                         g.consecutive_hands_without_face_card += 1;
-                        g.mult += g.consecutive_hands_without_face_card;
+                        g.mult += g.consecutive_hands_without_face_card as f64;
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -322,7 +322,7 @@ impl JokerEffects for Jokers {
                         .find(|j| j.instance_id() == id)
                         .map(|j| j.state().counter)
                         .unwrap_or(0.0);
-                    g.chips += counter.max(0.0) as usize;
+                    g.chips += counter.max(0.0) as f64;
                 };
                 vec![
                     Effects::OnCardScored(Arc::new(Mutex::new(gain))),
@@ -342,7 +342,7 @@ impl JokerEffects for Jokers {
                         }
                         None => return,
                     };
-                    g.mult += counter as usize;
+                    g.mult += counter as f64;
                 };
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -352,7 +352,7 @@ impl JokerEffects for Jokers {
                         card.value,
                         Value::Ace | Value::Two | Value::Three | Value::Five | Value::Eight
                     ) {
-                        g.mult += 8;
+                        g.mult += 8.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -360,14 +360,14 @@ impl JokerEffects for Jokers {
             Self::ScaryFace(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.is_face_card(&card) {
-                        g.chips += 30;
+                        g.chips += 30.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
             }
             Self::AbstractJoker(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
-                    g.mult += g.jokers.len() * 3;
+                    g.mult += (g.jokers.len() * 3) as f64;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -375,7 +375,7 @@ impl JokerEffects for Jokers {
             Self::EvenSteven(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.is_even(&card) {
-                        g.mult += 4;
+                        g.mult += 4.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -383,7 +383,7 @@ impl JokerEffects for Jokers {
             Self::OddTodd(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.is_odd(&card) {
-                        g.chips += 31;
+                        g.chips += 31.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -391,8 +391,8 @@ impl JokerEffects for Jokers {
             Self::Scholar(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if card.value == Value::Ace {
-                        g.chips += 20;
-                        g.mult += 4;
+                        g.chips += 20.0;
+                        g.mult += 4.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -498,15 +498,15 @@ impl JokerEffects for Jokers {
             }
             Self::Bull(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
-                    g.chips += g.available_money().max(0) as usize * 2;
+                    g.chips += (g.available_money().max(0) * 2) as f64;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
             Self::WalkieTalkie(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if card.value == Value::Ten || card.value == Value::Four {
-                        g.chips += 10;
-                        g.mult += 4;
+                        g.chips += 10.0;
+                        g.mult += 4.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -514,7 +514,7 @@ impl JokerEffects for Jokers {
             Self::SmileyFace(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.is_face_card(&card) {
-                        g.mult += 5;
+                        g.mult += 5.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -554,7 +554,7 @@ impl JokerEffects for Jokers {
             Self::Arrowhead(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.matches_suit(&card, Suit::Spade) {
-                        g.chips += 50;
+                        g.chips += 50.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -562,7 +562,7 @@ impl JokerEffects for Jokers {
             Self::OnyxAgate(_) => {
                 fn apply(g: &mut Game, card: Card) {
                     if g.matches_suit(&card, Suit::Club) {
-                        g.mult += 7;
+                        g.mult += 7.0;
                     }
                 }
                 vec![Effects::OnCardScored(Arc::new(Mutex::new(apply)))]
@@ -571,7 +571,7 @@ impl JokerEffects for Jokers {
                 fn apply(g: &mut Game, _hand: MadeHand) {
                     for card in g.available.not_selected() {
                         if card.value == Value::Queen {
-                            g.mult += 13;
+                            g.mult += 13.0;
                         }
                     }
                 }
@@ -601,7 +601,7 @@ impl JokerEffects for Jokers {
                         if g.is_card_debuffed(&card) {
                             return;
                         }
-                        g.mult += 2 * value_nominal(card.value);
+                        g.mult += (2 * value_nominal(card.value)) as f64;
                     }
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
@@ -653,7 +653,7 @@ impl JokerEffects for Jokers {
                         .iter()
                         .filter(|c| c.enhancement == Some(Enhancement::Stone))
                         .count();
-                    g.chips += count * 25;
+                    g.chips += (count * 25) as f64;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -670,14 +670,14 @@ impl JokerEffects for Jokers {
             }
             Self::BlueJoker(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
-                    g.chips += g.deck.len() * 2;
+                    g.chips += (g.deck.len() * 2) as f64;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
             Self::Erosion(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
                     let deficit = 52usize.saturating_sub(g.full_deck().len());
-                    g.mult += deficit * 4;
+                    g.mult += (deficit * 4) as f64;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -893,7 +893,7 @@ impl JokerEffects for Jokers {
                         .find(|j| j.instance_id() == id)
                         .map(|j| j.state().counter.max(0.0) as usize)
                         .unwrap_or(0);
-                    g.chips += chips;
+                    g.chips += chips as f64;
                 };
                 vec![
                     Effects::OnEvent(Arc::new(Mutex::new(gain))),
@@ -970,7 +970,7 @@ impl JokerEffects for Jokers {
             }
             Self::Stuntman(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
-                    g.chips += 250;
+                    g.chips += 250.0;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -1041,7 +1041,7 @@ impl JokerEffects for Jokers {
             }
             Self::Bootstraps(_) => {
                 fn apply(g: &mut Game, _hand: MadeHand) {
-                    g.mult += (g.available_money().max(0) as usize / 5) * 2;
+                    g.mult += ((g.available_money().max(0) / 5) * 2) as f64;
                 }
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -1054,7 +1054,7 @@ impl JokerEffects for Jokers {
                         .filter(|joker| joker.instance_id() != id)
                         .map(|joker| joker.sell_value())
                         .sum();
-                    g.mult += total;
+                    g.mult += total as f64;
                 };
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -1107,7 +1107,7 @@ impl JokerEffects for Jokers {
                             slot.counter = state.counter;
                         }
                     }
-                    g.chips += state.counter.max(0.0) as usize;
+                    g.chips += state.counter.max(0.0) as f64;
                 };
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -1122,7 +1122,7 @@ impl JokerEffects for Jokers {
                     else {
                         return;
                     };
-                    g.chips += state.counter.max(0.0) as usize;
+                    g.chips += state.counter.max(0.0) as f64;
                 };
                 let after = move |g: &mut Game, event: GameEvent| {
                     if !matches!(event, GameEvent::HandPlayed { .. }) {
@@ -1165,7 +1165,7 @@ impl JokerEffects for Jokers {
                             slot.counter = state.counter;
                         }
                     }
-                    g.chips += state.counter.max(0.0) as usize;
+                    g.chips += state.counter.max(0.0) as f64;
                 };
                 vec![Effects::OnScore(Arc::new(Mutex::new(apply)))]
             }
@@ -1767,7 +1767,7 @@ impl JokerEffects for Jokers {
                         .find(|j| j.instance_id() == id)
                         .map(|j| j.state().aux.max(0.0) as usize)
                         .unwrap_or(15);
-                    g.mult += mult;
+                    g.mult += mult as f64;
                 };
                 let decay = move |g: &mut Game, event: GameEvent| {
                     if matches!(event, GameEvent::RoundEnd) && g.prob_roll(1, 6) {
@@ -2579,7 +2579,7 @@ mod tests {
         }
     }
 
-    fn score_before_after_joker(joker: Jokers, hand: SelectHand, before: usize, after: usize) {
+    fn score_before_after_joker(joker: Jokers, hand: SelectHand, before: f64, after: f64) {
         let mut g = Game {
             stage: Stage::Blind(Blind::Small),
             ..Default::default()
@@ -2609,13 +2609,13 @@ mod tests {
         // High card (level 1) -> 5 chips, 1 mult
         // Played cards (1 ace) -> 11 chips
         // (5 + 11) * (1) = 16
-        let before = 16;
+        let before = 16.0;
         // Score Ace high with the Joker
         // High card (level 1) -> 5 chips, 1 mult
         // Played cards (1 ace) -> 11 chips
         // Joker (The Joker) -> 4 mult
         // (5 + 11) * (1 + 4) = 80
-        let after = 80;
+        let after = 80.0;
 
         let j = Jokers::TheJoker(TheJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -2632,13 +2632,13 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok (2 hearts) with joker
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // joker w/ 2 hearts = +6 mult
         // (60 + 44) * (7 + 6) = 1352
-        let after = 1352;
+        let after = 1352.0;
 
         let j = Jokers::LustyJoker(LustyJoker::default());
         score_before_after_joker(j, hand, before, after)
@@ -2654,13 +2654,13 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok (3 diamonds) with joker
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // joker w/ 3 diamonds = +9 mult
         // (60 + 44) * (7 + 9) = 1664
-        let after = 1664;
+        let after = 1664.0;
 
         let j = Jokers::GreedyJoker(GreedyJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -2676,13 +2676,13 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok (1 spade) with joker
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // joker w/ 1 spade = +3 mult
         // (60 + 44) * (7 + 3) = 1040
-        let after = 1040;
+        let after = 1040.0;
 
         let j = Jokers::WrathfulJoker(WrathfulJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -2697,13 +2697,13 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok (4 clubs) with joker
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // joker w/ 4 clubs = +12 mult
         // (60 + 44) * (7 + 12) = 1976
-        let after = 1976;
+        let after = 1976.0;
 
         let j = Jokers::GluttonousJoker(GluttonousJoker::default());
         score_before_after_joker(j, hand, before, after)
@@ -2718,13 +2718,13 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok with joker
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // joker w/ pair = +8 mult
         // (60 + 44) * (7 + 8) = 1560
-        let after = 1560;
+        let after = 1560.0;
 
         let j = Jokers::JollyJoker(JollyJoker::default());
         score_before_after_joker(j, hand, before, after)
@@ -2739,13 +2739,13 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok with joker
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // joker w/ 3ok = +12 mult
         // (60 + 44) * (7 + 12) = 1976
-        let after = 1976;
+        let after = 1976.0;
 
         let j = Jokers::ZanyJoker(ZanyJoker::default());
         score_before_after_joker(j, hand, before, after)
@@ -2761,14 +2761,14 @@ mod tests {
         // two pair (level 1) -> 20 chips, 2 mult
         // Played cards (2 ace, 2 king) -> 42 chips
         // (20 + 42) * (2) = 124
-        let before = 124;
+        let before = 124.0;
         let j = Jokers::MadJoker(MadJoker::default());
         // Score two pair with joker
         // two pair (level 1) -> 20 chips, 2 mult
         // Played cards (2 ace, 2 king) -> 42 chips
         // joker w/ two pair = +10 mult
         // (20 + 42) * (2 + 10) = 744
-        let after = 744;
+        let after = 744.0;
 
         score_before_after_joker(j, hand, before, after);
     }
@@ -2786,13 +2786,13 @@ mod tests {
         // straight (level 1) -> 30 chips, 4 mult
         // Played cards (2, 3, 4, 5, 6) -> 20 chips
         // (20 + 30) * (4) = 200
-        let before = 200;
+        let before = 200.0;
         // Score straight with joker
         // straight (level 1) -> 30 chips, 4 mult
         // Played cards (2, 3, 4, 5, 6) -> 20 chips
         // joker w/ straight = +12 mult
         // (20 + 30) * (4 + 12) = 800
-        let after = 800;
+        let after = 800.0;
 
         let j = Jokers::CrazyJoker(CrazyJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -2811,13 +2811,13 @@ mod tests {
         // flush (level 1) -> 35 chips, 4 mult
         // Played cards (2, 3, 4, 5, 10) -> 24 chips
         // (24 + 35) * (4) = 236
-        let before = 236;
+        let before = 236.0;
         // Score flush with joker
         // flush (level 1) -> 35 chips, 4 mult
         // Played cards (2, 3, 4, 5, 10) -> 24 chips
         // joker w/ flush = +10 mult
         // (24 + 35) * (4 + 10) = 826
-        let after = 826;
+        let after = 826.0;
 
         let j = Jokers::DrollJoker(DrollJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -2832,11 +2832,11 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok with joker (contains a pair)
         // joker w/ pair = X2 mult
         // (60 + 44) * (7 * 2) = 1456
-        let after = 1456;
+        let after = 1456.0;
 
         let j = Jokers::TheDuo(TheDuo::default());
         score_before_after_joker(j, hand, before, after);
@@ -2847,8 +2847,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::TheDuo(TheDuo::default());
         score_before_after_joker(j, hand, before, after);
@@ -2859,10 +2859,10 @@ mod tests {
         let ac = Card::new(Value::Ace, Suit::Club);
         let hand = SelectHand::new(vec![ac, ac, ac, ac]);
 
-        let before = 728;
+        let before = 728.0;
         // joker w/ three of a kind = X3 mult
         // (60 + 44) * (7 * 3) = 2184
-        let after = 2184;
+        let after = 2184.0;
 
         let j = Jokers::TheTrio(TheTrio::default());
         score_before_after_joker(j, hand, before, after);
@@ -2873,8 +2873,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::TheTrio(TheTrio::default());
         score_before_after_joker(j, hand, before, after);
@@ -2885,10 +2885,10 @@ mod tests {
         let ac = Card::new(Value::Ace, Suit::Club);
         let hand = SelectHand::new(vec![ac, ac, ac, ac]);
 
-        let before = 728;
+        let before = 728.0;
         // joker w/ four of a kind = X4 mult
         // (60 + 44) * (7 * 4) = 2912
-        let after = 2912;
+        let after = 2912.0;
 
         let j = Jokers::TheFamily(TheFamily::default());
         score_before_after_joker(j, hand, before, after);
@@ -2899,8 +2899,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::TheFamily(TheFamily::default());
         score_before_after_joker(j, hand, before, after);
@@ -2919,10 +2919,10 @@ mod tests {
         // straight (level 1) -> 30 chips, 4 mult
         // Played cards (2, 3, 4, 5, 6) -> 20 chips
         // (20 + 30) * (4) = 200
-        let before = 200;
+        let before = 200.0;
         // joker w/ straight = X3 mult
         // (20 + 30) * (4 * 3) = 600
-        let after = 600;
+        let after = 600.0;
 
         let j = Jokers::TheOrder(TheOrder::default());
         score_before_after_joker(j, hand, before, after);
@@ -2933,8 +2933,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::TheOrder(TheOrder::default());
         score_before_after_joker(j, hand, before, after);
@@ -2953,10 +2953,10 @@ mod tests {
         // flush (level 1) -> 35 chips, 4 mult
         // Played cards (2, 3, 4, 5, 10) -> 24 chips
         // (24 + 35) * (4) = 236
-        let before = 236;
+        let before = 236.0;
         // joker w/ flush = X2 mult
         // (24 + 35) * (4 * 2) = 472
-        let after = 472;
+        let after = 472.0;
 
         let j = Jokers::TheTribe(TheTribe::default());
         score_before_after_joker(j, hand, before, after);
@@ -2967,8 +2967,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::TheTribe(TheTribe::default());
         score_before_after_joker(j, hand, before, after);
@@ -2992,7 +2992,7 @@ mod tests {
         discarded_stone.enhancement = Some(Enhancement::Stone);
         g.discarded.push(discarded_stone);
 
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3002,7 +3002,7 @@ mod tests {
 
         // 2 Stone cards total (1 undrawn in deck, 1 already discarded) -> +50 chips
         // (5 + 11 + 50) * 1 = 66
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 66);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 66.0);
     }
 
     #[test]
@@ -3010,8 +3010,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::StoneJoker(StoneJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -3039,7 +3039,7 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * 7 = 728
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 728);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 728.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3049,7 +3049,7 @@ mod tests {
 
         // 2 Steel cards total -> mult 7 + 7 * 0.2 * 2 = 9.8
         // (60 + 44) * 9.8 = 1019
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 1019);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 1019.0);
     }
 
     #[test]
@@ -3057,8 +3057,8 @@ mod tests {
         let ac = Card::new(Value::Ace, Suit::Club);
         let hand = SelectHand::new(vec![ac, ac, ac, ac]);
 
-        let before = 728;
-        let after = 728;
+        let before = 728.0;
+        let after = 728.0;
 
         let j = Jokers::SteelJoker(SteelJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -3090,7 +3090,7 @@ mod tests {
         // Played (1 ace): 11 chips
         // BlueJoker: +2 chips per remaining deck card = 42 * 2 = 84
         // (5 + 11 + 84) * 1 = 100
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 100);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 100.0);
     }
 
     #[test]
@@ -3100,8 +3100,8 @@ mod tests {
 
         // Full 52-card deck untouched -> +2*52 = 104 chips
         // (5 + 11 + 104) * 1 = 120
-        let before = 16;
-        let after = 120;
+        let before = 16.0;
+        let after = 120.0;
 
         let j = Jokers::BlueJoker(BlueJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -3131,7 +3131,7 @@ mod tests {
         // The 10 drawn cards are still owned (no deficit from those); only the
         // destroyed card counts -> deficit of 1 -> +4 mult
         // (5 + 11) * (1 + 4) = 80
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 80);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 80.0);
     }
 
     #[test]
@@ -3139,8 +3139,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::Erosion(Erosion::default());
         score_before_after_joker(j, hand, before, after);
@@ -3186,7 +3186,7 @@ mod tests {
 
         // 16 enhanced cards across deck+discarded (>= 16 threshold) -> X3 mult
         // (5 + 11) * (1 * 3) = 48
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 48);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 48.0);
     }
 
     #[test]
@@ -3194,8 +3194,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::DriversLicense(DriversLicense::default());
         score_before_after_joker(j, hand, before, after);
@@ -3210,13 +3210,13 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok with joker
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // joker w/ pair = +50 chips
         // (60 + 44 + 50) * (7) = 1078
-        let after = 1078;
+        let after = 1078.0;
 
         let j = Jokers::SlyJoker(SlyJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -3231,13 +3231,13 @@ mod tests {
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // (60 + 44) * (7) = 728
-        let before = 728;
+        let before = 728.0;
         // Score 4ok with joker
         // 4ok (level 1) -> 60 chips, 7 mult
         // Played cards (4 ace) -> 44 chips
         // joker w/ 3ok = +100 chips
         // (60 + 44 + 100) * (7) = 1428
-        let after = 1428;
+        let after = 1428.0;
 
         let j = Jokers::WilyJoker(WilyJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -3253,13 +3253,13 @@ mod tests {
         // two pair (level 1) -> 20 chips, 2 mult
         // Played cards (2 ace, 2 king) -> 42 chips
         // (20 + 42) * (2) = 124
-        let before = 124;
+        let before = 124.0;
         // Score two pair with joker
         // two pair (level 1) -> 20 chips, 2 mult
         // Played cards (2 ace, 2 king) -> 42 chips
         // joker w/ two pair = +80 chips
         // (20 + 42 + 80) * (2) = 284
-        let after = 284;
+        let after = 284.0;
 
         let j = Jokers::CleverJoker(CleverJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -3278,13 +3278,13 @@ mod tests {
         // straight (level 1) -> 30 chips, 4 mult
         // Played cards (2, 3, 4, 5, 6) -> 20 chips
         // (20 + 30) * (4) = 200
-        let before = 200;
+        let before = 200.0;
         // Score straight with joker
         // straight (level 1) -> 30 chips, 4 mult
         // Played cards (2, 3, 4, 5, 6) -> 20 chips
         // joker w/ straight = +100 chips
         // (20 + 30 + 100) * (4) = 600
-        let after = 600;
+        let after = 600.0;
 
         let j = Jokers::DeviousJoker(DeviousJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -3303,13 +3303,13 @@ mod tests {
         // flush (level 1) -> 35 chips, 4 mult
         // Played cards (2, 3, 4, 5, 10) -> 24 chips
         // (24 + 35) * (4) = 236
-        let before = 236;
+        let before = 236.0;
         // Score flush with joker
         // flush (level 1) -> 35 chips, 4 mult
         // Played cards (2, 3, 4, 5, 10) -> 24 chips
         // joker w/ flush = +80 chips
         // (24 + 35 + 80) * (4) = 556
-        let after = 556;
+        let after = 556.0;
         let j = Jokers::CraftyJoker(CraftyJoker::default());
         score_before_after_joker(j, hand, before, after);
     }
@@ -3323,13 +3323,13 @@ mod tests {
         // 3ok (level 1) -> 30 chips, 3 mult
         // Played cards (3 ace) -> 33 chips
         // (30 + 33) * 3 = 189
-        let before = 189;
+        let before = 189.0;
         // Score 3ok with joker
         // 3ok (level 1) -> 30 chips, 3 mult
         // Played cards (3 ace) -> 33 chips
         // joker w/ <=3 cards = +20 mult
         // (30 + 33) * (3 + 20) = 1449
-        let after = 1449;
+        let after = 1449.0;
 
         let j = Jokers::HalfJoker(HalfJoker::default());
         score_before_after_joker(j, hand, before, after);
@@ -3348,7 +3348,7 @@ mod tests {
             stage: Stage::Blind(Blind::Small),
             ..Default::default()
         };
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
 
         // Stencil alone in 5 slots = 4 empty + its own slot -> X5
         // (5 + 11) * 5 = 80
@@ -3358,7 +3358,7 @@ mod tests {
         g.shop.jokers.push(j.clone());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 80);
+        assert_eq!(g.calc_score(best.clone()), 80.0);
 
         // Add another joker -> 3 empty + its own slot -> X4
         let j2 = Jokers::Banner(Banner::default());
@@ -3368,7 +3368,7 @@ mod tests {
         g.buy_joker(j2).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // (5 + 11 + 4*30) * 4 = 136 * 4 = 544
-        assert_eq!(g.calc_score(best.clone()), 544);
+        assert_eq!(g.calc_score(best.clone()), 544.0);
     }
 
     #[test]
@@ -3385,7 +3385,7 @@ mod tests {
             stage: Stage::Blind(Blind::Small),
             ..Default::default()
         };
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3395,12 +3395,12 @@ mod tests {
 
         // Banner: 4 discards * 30 chips = +120
         // (5 + 11 + 120) * 1 = 136
-        assert_eq!(g.calc_score(best.clone()), 136);
+        assert_eq!(g.calc_score(best.clone()), 136.0);
 
         g.discards_remaining = 0;
         // Banner: +0 chips
         // (5 + 11 + 0) * 1 = 16
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
     }
 
     #[test]
@@ -3417,7 +3417,7 @@ mod tests {
             stage: Stage::Blind(Blind::Small),
             ..Default::default()
         };
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3427,12 +3427,12 @@ mod tests {
 
         // discards = 4 (default), so Mystic Summit does NOT fire
         // (5 + 11) * 1 = 16
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
 
         // Now set discards to 0 -> +15 mult
         g.discards_remaining = 0;
         // (5 + 11) * (1 + 15) = 16 * 16 = 256
-        assert_eq!(g.calc_score(best.clone()), 256);
+        assert_eq!(g.calc_score(best.clone()), 256.0);
     }
 
     #[test]
@@ -3448,11 +3448,11 @@ mod tests {
         // Flush (level 1): 35 chips, 4 mult
         // Played (5 cards): 11 + 2 + 3 + 5 + 8 = 29 chips
         // (35 + 29) * 4 = 256
-        let before = 256;
+        let before = 256.0;
 
         // Fibonacci: 1 ace, 1 two, 1 three, 1 five, 1 eight -> +8 mult each
         // (35 + 29) * (4 + 40) = 64 * 44 = 2816
-        let after = 2816;
+        let after = 2816.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -3469,11 +3469,11 @@ mod tests {
         // Straight (level 1): 30 chips, 4 mult
         // Played (5 cards): 11 + 10 + 10 + 10 + 10 = 51 chips
         // (30 + 51) * 4 = 324
-        let before = 324;
+        let before = 324.0;
 
         // Scary Face: jack, queen, king -> +30 chips each
         // (30 + 51 + 90) * 4 = 684
-        let after = 684;
+        let after = 684.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -3490,7 +3490,7 @@ mod tests {
             stage: Stage::Blind(Blind::Small),
             ..Default::default()
         };
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
 
         // Buy Abstract Joker -> 1 joker, +3 mult
         // (5 + 11) * (1 + 3) = 64
@@ -3500,7 +3500,7 @@ mod tests {
         g.shop.jokers.push(aj.clone());
         g.buy_joker(aj).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 64);
+        assert_eq!(g.calc_score(best.clone()), 64.0);
 
         // Buy Scary Face -> 2 jokers, +6 mult
         // (5 + 11) * (1 + 6) = 112
@@ -3510,7 +3510,7 @@ mod tests {
         g.shop.jokers.push(sf.clone());
         g.buy_joker(sf).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 112);
+        assert_eq!(g.calc_score(best.clone()), 112.0);
     }
 
     #[test]
@@ -3531,7 +3531,7 @@ mod tests {
             stage: Stage::Blind(Blind::Small),
             ..Default::default()
         };
-        assert_eq!(g.calc_score(best.clone()), 220);
+        assert_eq!(g.calc_score(best.clone()), 220.0);
 
         // Add Scary Face: still no face cards, so still 220
         g.money += 1000;
@@ -3540,7 +3540,7 @@ mod tests {
         g.shop.jokers.push(sf.clone());
         g.buy_joker(sf).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 220);
+        assert_eq!(g.calc_score(best.clone()), 220.0);
 
         // Add Pareidolia: now all cards are face cards
         // Scary Face gives +30 chips × 5 = +150
@@ -3551,7 +3551,7 @@ mod tests {
         g.shop.jokers.push(p.clone());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 820);
+        assert_eq!(g.calc_score(best.clone()), 820.0);
     }
 
     #[test]
@@ -3567,11 +3567,11 @@ mod tests {
         // Flush (level 1): 35 chips, 4 mult
         // Played (5 cards): 2 + 4 + 6 + 8 + 10 = 30 chips
         // (35 + 30) * 4 = 260
-        let before = 260;
+        let before = 260.0;
 
         // Even Steven: 5 even cards * +4 mult = +20 mult
         // (35 + 30) * (4 + 20) = 65 * 24 = 1560
-        let after = 1560;
+        let after = 1560.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -3588,10 +3588,10 @@ mod tests {
         // Flush (level 1): 35 chips, 4 mult
         // Played (5 cards): 3 + 5 + 7 + 9 + 11 = 35 chips
         // (35 + 35) * 4 = 280
-        let before = 280;
+        let before = 280.0;
 
         // Even Steven: 0 even cards -> no bonus
-        let after = 280;
+        let after = 280.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -3608,11 +3608,11 @@ mod tests {
         // Flush (level 1): 35 chips, 4 mult
         // Played (5 cards): 11 + 3 + 5 + 7 + 9 = 35 chips
         // (35 + 35) * 4 = 280
-        let before = 280;
+        let before = 280.0;
 
         // Odd Todd: 5 odd cards * +31 chips = +155 chips
         // (35 + 35 + 155) * 4 = 225 * 4 = 900
-        let after = 900;
+        let after = 900.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -3629,10 +3629,10 @@ mod tests {
         // Flush (level 1): 35 chips, 4 mult
         // Played (5 cards): 2 + 4 + 6 + 8 + 10 = 30 chips
         // (35 + 30) * 4 = 260
-        let before = 260;
+        let before = 260.0;
 
         // Odd Todd: 0 odd cards -> no bonus
-        let after = 260;
+        let after = 260.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -3649,7 +3649,7 @@ mod tests {
             ..Default::default()
         };
         let best = hand.best_hand().unwrap();
-        assert_eq!(g.calc_score(best.clone()), 7);
+        assert_eq!(g.calc_score(best.clone()), 7.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3657,7 +3657,7 @@ mod tests {
         g.shop.jokers.push(es.clone());
         g.buy_joker(es).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 35);
+        assert_eq!(g.calc_score(best.clone()), 35.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3665,7 +3665,7 @@ mod tests {
         g.shop.jokers.push(p.clone());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 7);
+        assert_eq!(g.calc_score(best.clone()), 7.0);
     }
 
     #[test]
@@ -3681,7 +3681,7 @@ mod tests {
             ..Default::default()
         };
         let best = hand.best_hand().unwrap();
-        assert_eq!(g.calc_score(best.clone()), 8);
+        assert_eq!(g.calc_score(best.clone()), 8.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3689,7 +3689,7 @@ mod tests {
         g.shop.jokers.push(ot.clone());
         g.buy_joker(ot).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 39);
+        assert_eq!(g.calc_score(best.clone()), 39.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3697,7 +3697,7 @@ mod tests {
         g.shop.jokers.push(p.clone());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 8);
+        assert_eq!(g.calc_score(best.clone()), 8.0);
     }
 
     #[test]
@@ -3709,11 +3709,11 @@ mod tests {
         // Pair (level 1): 10 chips, 2 mult
         // Played (2 aces): 2 * 11 = 22 chips
         // (10 + 22) * 2 = 64
-        let before = 64;
+        let before = 64.0;
 
         // Scholar: 2 aces * (+20 chips, +4 mult) = +40 chips, +8 mult
         // (10 + 22 + 40) * (2 + 8) = 72 * 10 = 720
-        let after = 720;
+        let after = 720.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -3726,10 +3726,10 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 king): 10 chips
         // (5 + 10) * 1 = 15
-        let before = 15;
+        let before = 15.0;
 
         // Scholar: 0 aces -> no bonus
-        let after = 15;
+        let after = 15.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -3744,7 +3744,7 @@ mod tests {
             ..Default::default()
         };
         let score = g.calc_score(hand.best_hand().unwrap());
-        assert_eq!(score, 64);
+        assert_eq!(score, 64.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3859,7 +3859,7 @@ mod tests {
         // Pair (level 1): 10 chips, 2 mult
         // Played (2 aces): 22 chips
         // (10 + 22) * 2 = 64
-        assert_eq!(g.calc_score(best.clone()), 64);
+        assert_eq!(g.calc_score(best.clone()), 64.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3869,7 +3869,7 @@ mod tests {
 
         // Baron: 2 kings -> 2 * 1.5 * 1.5 = 4.5
         // (10 + 22) * 4.5 = 144
-        assert_eq!(g.calc_score(best.clone()), 144);
+        assert_eq!(g.calc_score(best.clone()), 144.0);
     }
 
     #[test]
@@ -3891,7 +3891,7 @@ mod tests {
         // Pair (level 1): 10 chips, 2 mult
         // Played (2 aces): 22 chips
         // (10 + 22) * 2 = 64
-        assert_eq!(g.calc_score(best.clone()), 64);
+        assert_eq!(g.calc_score(best.clone()), 64.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -3900,7 +3900,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         // Baron: 0 kings -> no bonus
-        assert_eq!(g.calc_score(best.clone()), 64);
+        assert_eq!(g.calc_score(best.clone()), 64.0);
     }
 
     #[test]
@@ -3912,10 +3912,10 @@ mod tests {
         // Pair (level 1): 10 chips, 2 mult
         // Played (2 aces): 22 chips
         // (10 + 22) * 2 = 64
-        let before = 64;
+        let before = 64.0;
 
         // Aces aren't face cards, so Midas Mask doesn't touch them -> same score
-        let after = 64;
+        let after = 64.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -4012,11 +4012,11 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 king): 10 chips
         // (5 + 10) * 1 = 15
-        let before = 15;
+        let before = 15.0;
 
         // Photograph: 1 face card -> X2 mult
         // (5 + 10) * (1 * 2) = 30
-        let after = 30;
+        let after = 30.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -4029,10 +4029,10 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 ace): 11 chips
         // (5 + 11) * 1 = 16
-        let before = 16;
+        let before = 16.0;
 
         // Photograph: 0 face cards -> no bonus
-        let after = 16;
+        let after = 16.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -4155,7 +4155,7 @@ mod tests {
         // Pair (level 1): 10 chips, 2 mult
         // Played (2 tens): 20 chips
         // (10 + 20) * 2 = 60
-        assert_eq!(g.calc_score(best.clone()), 60);
+        assert_eq!(g.calc_score(best.clone()), 60.0);
 
         // Buy 2 uncommon jokers (MidasMask, Pareidolia) and BaseballCard
         let midas = Jokers::MidasMask(MidasMask::default());
@@ -4183,7 +4183,7 @@ mod tests {
 
         // BaseballCard: 2 uncommon * X1.5
         // (10 + 20) * (2 * 1.5 * 1.5) = 30 * 4.5 = 135
-        assert_eq!(g.calc_score(best.clone()), 135);
+        assert_eq!(g.calc_score(best.clone()), 135.0);
     }
 
     #[test]
@@ -4208,7 +4208,7 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 ace): 11 chips
         // (5 + 11) * 1 = 16
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
     }
 
     #[test]
@@ -4227,7 +4227,7 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 ace): 11 chips
         // (5 + 11) * 1 = 16
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4237,7 +4237,7 @@ mod tests {
 
         // Bull: (100 + 1000 - 6) * 2 = 1094 * 2 = 2188 chips
         // (5 + 11 + 2188) * 1 = 2204
-        assert_eq!(g.calc_score(best.clone()), 2204);
+        assert_eq!(g.calc_score(best.clone()), 2204.0);
     }
 
     #[test]
@@ -4255,7 +4255,7 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 ace): 11 chips
         // (5 + 11) * 1 = 16
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4266,7 +4266,7 @@ mod tests {
 
         // Bull: 0 * 2 = 0 chips
         // (5 + 11) * 1 = 16
-        assert_eq!(g.calc_score(best.clone()), 16);
+        assert_eq!(g.calc_score(best.clone()), 16.0);
     }
 
     #[test]
@@ -4278,11 +4278,11 @@ mod tests {
         // Pair (level 1): 10 chips, 2 mult
         // Played (2 tens): 20 chips
         // (10 + 20) * 2 = 60
-        let before = 60;
+        let before = 60.0;
 
         // WalkieTalkie: 2 tens * (+10 chips, +4 mult) = +20 chips, +8 mult
         // (10 + 20 + 20) * (2 + 8) = 50 * 10 = 500
-        let after = 500;
+        let after = 500.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -4295,10 +4295,10 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 ace): 11 chips
         // (5 + 11) * 1 = 16
-        let before = 16;
+        let before = 16.0;
 
         // WalkieTalkie: 0 tens or fours -> no bonus
-        let after = 16;
+        let after = 16.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -4312,11 +4312,11 @@ mod tests {
         // Pair (level 1): 10 chips, 2 mult
         // Played (2 kings): 10 + 10 = 20 chips
         // (10 + 20) * 2 = 60
-        let before = 60;
+        let before = 60.0;
 
         // Smiley Face: 2 face cards * +5 mult = +10 mult
         // (10 + 20) * (2 + 10) = 30 * 12 = 360
-        let after = 360;
+        let after = 360.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -4329,10 +4329,10 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 ace): 11 chips
         // (5 + 11) * 1 = 16
-        let before = 16;
+        let before = 16.0;
 
         // Smiley Face: 0 face cards -> no bonus
-        let after = 16;
+        let after = 16.0;
         score_before_after_joker(j, hand, before, after);
     }
 
@@ -4347,7 +4347,7 @@ mod tests {
             ..Default::default()
         };
         let score = g.calc_score(hand.best_hand().unwrap());
-        assert_eq!(score, 64);
+        assert_eq!(score, 64.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4401,7 +4401,7 @@ mod tests {
         g.plays = 0;
         // High card ace: (5 + 11) * 1 = 16
         // Acrobat X3: 16 * 3 = 48
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 48);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 48.0);
     }
 
     #[test]
@@ -4421,7 +4421,7 @@ mod tests {
         g.plays = 1;
         // High card ace: (5 + 11) * 1 = 16
         // Acrobat: no bonus
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16.0);
     }
 
     #[test]
@@ -4485,7 +4485,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         // High card club: (5 + 11) * 1 = 16, no hearts -> no Xmult
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16.0);
     }
 
     #[test]
@@ -4511,9 +4511,9 @@ mod tests {
         let mut saw_no_increase = false;
         for _ in 0..50 {
             let score = g.calc_score(hand.best_hand().unwrap());
-            if score == 96 {
+            if score == 96.0 {
                 saw_increase = true;
-            } else if score == 64 {
+            } else if score == 64.0 {
                 saw_no_increase = true;
             }
         }
@@ -4529,10 +4529,10 @@ mod tests {
         // High card (level 1): 5 chips, 1 mult
         // Played (1 ace spade): 11 chips
         // (5 + 11) * 1 = 16
-        let before = 16;
+        let before = 16.0;
         // Arrowhead: +50 chips for the spade
         // (5 + 11 + 50) * 1 = 66
-        let after = 66;
+        let after = 66.0;
 
         let j = Jokers::Arrowhead(Arrowhead::default());
         score_before_after_joker(j, hand, before, after);
@@ -4543,8 +4543,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::Arrowhead(Arrowhead::default());
         score_before_after_joker(j, hand, before, after);
@@ -4555,9 +4555,9 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Club);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
+        let before = 16.0;
         // (5 + 11) * (1 + 7) = 128
-        let after = 128;
+        let after = 128.0;
 
         let j = Jokers::OnyxAgate(OnyxAgate::default());
         score_before_after_joker(j, hand, before, after);
@@ -4568,8 +4568,8 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
 
-        let before = 16;
-        let after = 16;
+        let before = 16.0;
+        let after = 16.0;
 
         let j = Jokers::OnyxAgate(OnyxAgate::default());
         score_before_after_joker(j, hand, before, after);
@@ -4598,7 +4598,7 @@ mod tests {
         // Played (1 ace): 11 chips
         // Held Queen: +13 mult
         // (5 + 11) * (1 + 13) = 224
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 224);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 224.0);
     }
 
     #[test]
@@ -4619,7 +4619,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         // No held cards -> no bonus; (5 + 11) * 1 = 16
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16.0);
     }
 
     #[test]
@@ -4644,7 +4644,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         // Lowest held card is the Two: (5 + 11) * (1 + 4) = 80.
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 80);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 80.0);
     }
 
     #[test]
@@ -4665,7 +4665,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         // No held cards -> no bonus; (5 + 11) * 1 = 16
-        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16);
+        assert_eq!(g.calc_score(hand.best_hand().unwrap()), 16.0);
     }
 
     #[test]
@@ -4679,11 +4679,11 @@ mod tests {
         // Pair (level 1): 10 chips, 2 mult
         // Played: Ace (11) + Ace (11) = 22 chips
         // (10 + 22) * 2 = 64
-        let before = 64;
+        let before = 64.0;
 
         // LustyJoker: heart (1) + wild-as-heart (1) = 2 hearts -> +6 mult
         // (10 + 22) * (2 + 6) = 32 * 8 = 256
-        let after = 256;
+        let after = 256.0;
         let j = Jokers::LustyJoker(LustyJoker::default());
         score_before_after_joker(j, hand, before, after);
     }
@@ -4721,7 +4721,7 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]);
         let j = Jokers::HangingChad(HangingChad::default());
-        score_before_after_joker(j, hand, 16, 38);
+        score_before_after_joker(j, hand, 16.0, 38.0);
     }
 
     #[test]
@@ -4738,7 +4738,7 @@ mod tests {
         let king2 = Card::new(Value::King, Suit::Spade);
         let hand = SelectHand::new(vec![queen, king1, king2]);
         let j = Jokers::HangingChad(HangingChad::default());
-        score_before_after_joker(j, hand, 60, 100);
+        score_before_after_joker(j, hand, 60.0, 100.0);
     }
 
     #[test]
@@ -4748,7 +4748,7 @@ mod tests {
         let three = Card::new(Value::Three, Suit::Heart);
         let hand = SelectHand::new(vec![three]);
         let j = Jokers::Hack(Hack::default());
-        score_before_after_joker(j, hand, 8, 11);
+        score_before_after_joker(j, hand, 8.0, 11.0);
     }
 
     #[test]
@@ -4758,7 +4758,7 @@ mod tests {
         let jack = Card::new(Value::Jack, Suit::Heart);
         let hand = SelectHand::new(vec![jack]);
         let j = Jokers::SockAndBuskin(SockAndBuskin::default());
-        score_before_after_joker(j, hand, 15, 25);
+        score_before_after_joker(j, hand, 15.0, 25.0);
     }
 
     #[test]
@@ -4776,7 +4776,7 @@ mod tests {
             ..Default::default()
         };
         let best = hand.best_hand().unwrap();
-        assert_eq!(g.calc_score(best.clone()), 7);
+        assert_eq!(g.calc_score(best.clone()), 7.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4784,7 +4784,7 @@ mod tests {
         g.shop.jokers.push(sb.clone());
         g.buy_joker(sb).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 7);
+        assert_eq!(g.calc_score(best.clone()), 7.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4792,7 +4792,7 @@ mod tests {
         g.shop.jokers.push(p.clone());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
-        assert_eq!(g.calc_score(best.clone()), 9);
+        assert_eq!(g.calc_score(best.clone()), 9.0);
     }
 
     #[test]
@@ -4811,7 +4811,7 @@ mod tests {
         };
         let best = hand.best_hand().unwrap();
         // no jokers: (5 + 3) * 1 = 8
-        assert_eq!(g.calc_score(best.clone()), 8);
+        assert_eq!(g.calc_score(best.clone()), 8.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4820,7 +4820,7 @@ mod tests {
         g.buy_joker(hack).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // + Hack: 2 triggers (base 1 + Hack's 1) -> (5 + 3*2) * 1 = 11
-        assert_eq!(g.calc_score(best.clone()), 11);
+        assert_eq!(g.calc_score(best.clone()), 11.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4829,7 +4829,7 @@ mod tests {
         g.buy_joker(sb).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // + SockAndBuskin, no Pareidolia yet: Three isn't a face card -> unchanged
-        assert_eq!(g.calc_score(best.clone()), 11);
+        assert_eq!(g.calc_score(best.clone()), 11.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4839,7 +4839,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
         // + Pareidolia: SockAndBuskin's check now passes too -> 3 triggers
         // (base 1 + Hack 1 + SockAndBuskin 1) -> (5 + 3*3) * 1 = 14
-        assert_eq!(g.calc_score(best.clone()), 14);
+        assert_eq!(g.calc_score(best.clone()), 14.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4849,7 +4849,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
         // + HangingChad: card is first -> +2 more -> 5 triggers total
         // (5 + 3*5) * 1 = 20
-        assert_eq!(g.calc_score(best.clone()), 20);
+        assert_eq!(g.calc_score(best.clone()), 20.0);
     }
 
     #[test]
@@ -4868,7 +4868,7 @@ mod tests {
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
 
         let score = g.calc_score(hand.clone());
-        assert_eq!(score, 90);
+        assert_eq!(score, 90.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4878,7 +4878,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         let score = g.calc_score(hand);
-        assert_eq!(score, 135);
+        assert_eq!(score, 135.0);
     }
 
     #[test]
@@ -4892,7 +4892,7 @@ mod tests {
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
 
         let score = g.calc_score(hand.clone());
-        assert_eq!(score, 16);
+        assert_eq!(score, 16.0);
 
         g.money += 1000;
         g.stage = Stage::Shop();
@@ -4902,7 +4902,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         let score = g.calc_score(hand);
-        assert_eq!(score, 27);
+        assert_eq!(score, 27.0);
     }
 
     #[test]
@@ -4923,10 +4923,10 @@ mod tests {
 
         // 1st play of HighCard this run: planetarium plays 0 -> 1, +1 mult
         // (5 + 11) * (1 + 1) = 32
-        assert_eq!(g.calc_score(hand.clone()), 32);
+        assert_eq!(g.calc_score(hand.clone()), 32.0);
         // 2nd play of HighCard this run: plays 1 -> 2, +2 mult
         // (5 + 11) * (1 + 2) = 48
-        assert_eq!(g.calc_score(hand), 48);
+        assert_eq!(g.calc_score(hand), 48.0);
     }
 
     #[test]
@@ -4949,12 +4949,12 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         // no face card: streak 0 -> 1, +1 mult -> (5 + 11) * (1 + 1) = 32
-        assert_eq!(g.calc_score(no_face_hand.clone()), 32);
+        assert_eq!(g.calc_score(no_face_hand.clone()), 32.0);
         // no face card again: streak 1 -> 2, +2 mult -> (5 + 11) * (1 + 2) = 48
-        assert_eq!(g.calc_score(no_face_hand), 48);
+        assert_eq!(g.calc_score(no_face_hand), 48.0);
         // scoring face card resets the streak, no bonus this hand
         // (5 + 10) * 1 = 15
-        assert_eq!(g.calc_score(face_hand), 15);
+        assert_eq!(g.calc_score(face_hand), 15.0);
     }
 
     #[test]
@@ -4974,15 +4974,15 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         // 1st play of HighCard this round: not yet played -> no bonus
-        assert_eq!(g.calc_score(hand.clone()), 16);
+        assert_eq!(g.calc_score(hand.clone()), 16.0);
         // 2nd play of HighCard, same round: already played -> X3 mult
         // (5 + 11) * (1 * 3) = 48
-        assert_eq!(g.calc_score(hand.clone()), 48);
+        assert_eq!(g.calc_score(hand.clone()), 48.0);
 
         g.clear_blind();
 
         // new round: the played-this-round set was cleared -> no bonus again
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
     }
 
     #[test]
@@ -5014,13 +5014,13 @@ mod tests {
 
         // FourOfAKind != most-played (HighCard, 3 plays) -> streak 0 -> 1
         // (60 + 44) * (7 + 7 * 0.2 * 1) = 104 * 8.4 = 873
-        assert_eq!(g.calc_score(four_of_kind_hand.clone()), 873);
+        assert_eq!(g.calc_score(four_of_kind_hand.clone()), 873.0);
         // still != most-played (HighCard now leads 3 to 2) -> streak 1 -> 2
         // (60 + 44) * (7 + 7 * 0.2 * 2) = 104 * 9.8 = 1019
-        assert_eq!(g.calc_score(four_of_kind_hand), 1019);
+        assert_eq!(g.calc_score(four_of_kind_hand), 1019.0);
         // HighCard == most-played (now 4 plays, still highest) -> streak resets
         // (5 + 11) * 1 = 16
-        assert_eq!(g.calc_score(high_card_hand), 16);
+        assert_eq!(g.calc_score(high_card_hand), 16.0);
     }
 
     #[test]
@@ -5041,7 +5041,7 @@ mod tests {
         g.set_consecutive_hands_not_most_played_type(3);
 
         // No multiplier: (5 + 11) * 1 = 16.
-        assert_eq!(g.calc_score(ace_hand), 16);
+        assert_eq!(g.calc_score(ace_hand), 16.0);
         assert_eq!(g.consecutive_hands_not_most_played_type, 0);
     }
 
@@ -5073,7 +5073,7 @@ mod tests {
             .unwrap();
         // High Card ties Pair at 1 play -> streak 0 -> 1:
         // (5 + 10) * (1 + 0.2) = 18.
-        assert_eq!(g.calc_score(king_high), 18);
+        assert_eq!(g.calc_score(king_high), 18.0);
         assert_eq!(g.consecutive_hands_not_most_played_type, 1);
     }
 
@@ -5098,11 +5098,11 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
 
         // scored 2: counter 0 -> 8; chips = level(5) + card(2) + counter(8) = 15
-        assert_eq!(g.calc_score(two_hand.clone()), 15);
+        assert_eq!(g.calc_score(two_hand.clone()), 15.0);
         // scored 2 again: counter 8 -> 16; chips = 5 + 2 + 16 = 23
-        assert_eq!(g.calc_score(two_hand), 23);
+        assert_eq!(g.calc_score(two_hand), 23.0);
         // no 2 this hand, but the accumulated bonus persists: chips = 5 + 11 + 16 = 32
-        assert_eq!(g.calc_score(ace_hand), 32);
+        assert_eq!(g.calc_score(ace_hand), 32.0);
     }
 
     #[test]
@@ -5128,12 +5128,12 @@ mod tests {
 
         // two pair: counter 0 -> 2; mult = level(2) + counter(2) = 4
         // chips = level(20) + cards(2*11 + 2*10 = 42) = 62; score = 62 * 4 = 248
-        assert_eq!(g.calc_score(two_pair_hand.clone()), 248);
+        assert_eq!(g.calc_score(two_pair_hand.clone()), 248.0);
         // two pair again: counter 2 -> 4; mult = 2 + 4 = 6; score = 62 * 6 = 372
-        assert_eq!(g.calc_score(two_pair_hand), 372);
+        assert_eq!(g.calc_score(two_pair_hand), 372.0);
         // no two pair this hand, bonus persists: mult = level(1) + counter(4) = 5
         // chips = 5 + 11 = 16; score = 16 * 5 = 80
-        assert_eq!(g.calc_score(ace_hand), 80);
+        assert_eq!(g.calc_score(ace_hand), 80.0);
     }
 
     #[test]
@@ -5186,11 +5186,11 @@ mod tests {
         g.joker_state_mut(1).unwrap().aux = 1.0;
 
         // Fresh Green gains +1 before the hand scores: (5 + 11) * 2 = 32.
-        assert_eq!(g.calc_score(ace_hand.clone()), 32);
+        assert_eq!(g.calc_score(ace_hand.clone()), 32.0);
         assert_eq!(g.joker_state_mut(1).unwrap().counter, 1.0);
 
         // Next hand gains another +1: 16 * 3 = 48.
-        assert_eq!(g.calc_score(ace_hand.clone()), 48);
+        assert_eq!(g.calc_score(ace_hand.clone()), 48.0);
         assert_eq!(g.joker_state_mut(1).unwrap().counter, 2.0);
 
         g.emit(GameEvent::Discard {
@@ -5207,7 +5207,7 @@ mod tests {
         assert_eq!(g.joker_state_mut(1).unwrap().counter, 0.0);
 
         // Floored at zero; the next hand gains +1 again: 16 * 2 = 32.
-        assert_eq!(g.calc_score(ace_hand), 32);
+        assert_eq!(g.calc_score(ace_hand), 32.0);
         assert_eq!(g.joker_state_mut(1).unwrap().counter, 1.0);
     }
 
@@ -5246,7 +5246,7 @@ mod tests {
         g.discard_selected().unwrap();
         // 1 jack discarded (the played jack above doesn't count):
         // bonus = mult(1) * 0.5 * 1 = 0.5; mult = 1.5; score = 16 * 1.5 = 24
-        assert_eq!(g.calc_score(ace_hand.clone()), 24);
+        assert_eq!(g.calc_score(ace_hand.clone()), 24.0);
 
         let jack2 = Card::new(Value::Jack, Suit::Spade);
         g.available.extend(vec![jack2]);
@@ -5254,7 +5254,7 @@ mod tests {
         g.discard_selected().unwrap();
         // 2 jacks discarded across 2 separate discards this round: bonus = 1 * 0.5 * 2 = 1
         // mult = 1 + 1 = 2; score = 16 * 2 = 32
-        assert_eq!(g.calc_score(ace_hand), 32);
+        assert_eq!(g.calc_score(ace_hand), 32.0);
     }
 
     #[test]
@@ -5276,12 +5276,12 @@ mod tests {
         // current x_mult without replaying the round.
         g.joker_state_mut(1).unwrap().counter = 3.0;
         // 3 Jacks -> x_mult = 1 + 0.5 * 3 = 2.5; score = 16 * 2.5 = 40
-        assert_eq!(g.calc_score(ace_hand.clone()), 40);
+        assert_eq!(g.calc_score(ace_hand.clone()), 40.0);
 
         // Balatro resets Hit the Road at end of round; so does the simulator.
         g.emit(GameEvent::RoundEnd);
         assert_eq!(g.joker_state_mut(1).unwrap().counter, 0.0);
-        assert_eq!(g.calc_score(ace_hand), 16);
+        assert_eq!(g.calc_score(ace_hand), 16.0);
     }
 
     #[test]
@@ -5304,15 +5304,15 @@ mod tests {
 
         g.total_cards_discarded = 22;
         // 22 / 23 = 0 levels; score = 16
-        assert_eq!(g.calc_score(ace_hand.clone()), 16);
+        assert_eq!(g.calc_score(ace_hand.clone()), 16.0);
 
         g.total_cards_discarded = 23;
         // 1 level: mult = 1 + (1 * 1) = 2; score = 16 * 2 = 32
-        assert_eq!(g.calc_score(ace_hand.clone()), 32);
+        assert_eq!(g.calc_score(ace_hand.clone()), 32.0);
 
         g.total_cards_discarded = 46;
         // 2 levels: mult = 1 + (1 * 2) = 3; score = 16 * 3 = 48
-        assert_eq!(g.calc_score(ace_hand), 48);
+        assert_eq!(g.calc_score(ace_hand), 48.0);
     }
 
     #[test]
@@ -5356,7 +5356,7 @@ mod tests {
 
         // chips = level(5) + card(11) + 2 discarded hearts (not the played
         // one) * 3 = 22; mult = level(1); score = 22
-        assert_eq!(g.calc_score(ace_hand), 22);
+        assert_eq!(g.calc_score(ace_hand), 22.0);
     }
 
     #[test]
@@ -5468,7 +5468,7 @@ mod tests {
         let ace = Card::new(Value::Ace, Suit::Diamond);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
         // (5) * 1 = 5 - debuffed card contributes nothing and isn't counted.
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5481,7 +5481,7 @@ mod tests {
         };
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5494,7 +5494,7 @@ mod tests {
         };
         let ace = Card::new(Value::Ace, Suit::Spade);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5507,7 +5507,7 @@ mod tests {
         };
         let ace = Card::new(Value::Ace, Suit::Club);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5537,7 +5537,7 @@ mod tests {
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
         // debuffed card is filtered before the probabilistic roll ever
         // happens, so this is deterministic despite Bloodstone's own RNG.
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5550,7 +5550,7 @@ mod tests {
         };
         let ace = Card::new(Value::Ace, Suit::Spade);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5563,7 +5563,7 @@ mod tests {
         };
         let ace = Card::new(Value::Ace, Suit::Club);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5588,7 +5588,7 @@ mod tests {
             .unwrap();
         // debuffed discarded Club doesn't count -> Castle contributes 0
         // chips. (5 + 11) * 1 = 16, not 16 + 3 = 19.
-        assert_eq!(g.calc_score(ace_hand), 16);
+        assert_eq!(g.calc_score(ace_hand), 16.0);
     }
 
     #[test]
@@ -5609,7 +5609,7 @@ mod tests {
             .unwrap();
         // debuffed discarded Jack doesn't count -> HitTheRoad contributes
         // 0 mult. (5 + 11) * 1 = 16, not (5 + 11) * 1.5 = 24.
-        assert_eq!(g.calc_score(ace_hand), 16);
+        assert_eq!(g.calc_score(ace_hand), 16.0);
     }
 
     #[test]
@@ -5622,7 +5622,7 @@ mod tests {
         };
         let king = Card::new(Value::King, Suit::Heart);
         let hand = SelectHand::new(vec![king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5635,7 +5635,7 @@ mod tests {
         };
         let king = Card::new(Value::King, Suit::Heart);
         let hand = SelectHand::new(vec![king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5664,7 +5664,7 @@ mod tests {
         let king = Card::new(Value::King, Suit::Heart);
         let hand = SelectHand::new(vec![king]).best_hand().unwrap();
         // mult stays at 1 (never doubled) -> 5 * 1 = 5, not 5 * 2 = 10.
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5681,7 +5681,7 @@ mod tests {
         // +1 mult. chips = 5 (debuffed), mult = 1 + 1 = 2 -> 5 * 2 = 10.
         // If the debuff were ignored here, the King would reset the streak
         // instead (mult stays 1, score 5).
-        assert_eq!(g.calc_score(hand), 10);
+        assert_eq!(g.calc_score(hand), 10.0);
     }
 
     #[test]
@@ -5735,7 +5735,7 @@ mod tests {
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
         // Baron never sees the held King (debuffed) -> mult stays 1.
         // (5 + 11) * 1 = 16, not * 1.5 = 24.
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
     }
 
     #[test]

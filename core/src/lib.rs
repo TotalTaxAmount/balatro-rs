@@ -55,8 +55,8 @@ mod tests {
         let before = g.planetarium.level(HandRank::OnePair);
         g.planetarium.level_up(HandRank::OnePair);
         let after = g.planetarium.level(HandRank::OnePair);
-        assert_eq!(after.chips, before.chips + 15);
-        assert_eq!(after.mult, before.mult + 1);
+        assert_eq!(after.chips, before.chips + 15.0);
+        assert_eq!(after.mult, before.mult + 1.0);
         assert_eq!(after.level, before.level + 1);
     }
 
@@ -85,8 +85,8 @@ mod tests {
             .unwrap();
         assert!(g.consumables.is_empty());
         let after = g.planetarium.level(HandRank::OnePair);
-        assert_eq!(after.chips, before.chips + 15);
-        assert_eq!(after.mult, before.mult + 1);
+        assert_eq!(after.chips, before.chips + 15.0);
+        assert_eq!(after.mult, before.mult + 1.0);
     }
 
     #[test]
@@ -100,8 +100,8 @@ mod tests {
             .unwrap();
         assert!(g.consumables.is_empty());
         let after = g.planetarium.level(HandRank::Flush);
-        assert_eq!(after.chips, before.chips + 15);
-        assert_eq!(after.mult, before.mult + 2);
+        assert_eq!(after.chips, before.chips + 15.0);
+        assert_eq!(after.mult, before.mult + 2.0);
     }
 
     #[test]
@@ -141,7 +141,7 @@ mod tests {
         assert!(res.is_ok());
         assert_eq!(
             g.planetarium.level(HandRank::OnePair).chips,
-            before.chips + 15
+            before.chips + 15.0
         );
     }
 
@@ -155,7 +155,7 @@ mod tests {
         assert!(res.is_ok());
         assert_eq!(
             g.planetarium.level(HandRank::Straight).chips,
-            before.chips + 30
+            before.chips + 30.0
         );
     }
 

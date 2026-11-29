@@ -10,9 +10,9 @@ const DEFAULT_REWARD_BASE: usize = 0;
 const DEFAULT_MONEY_PER_HAND: usize = 1;
 const DEFAULT_INTEREST_RATE: f32 = 0.2;
 const DEFAULT_INTEREST_MAX: usize = 5;
-const DEFAULT_BASE_MULT: usize = 0;
-const DEFAULT_BASE_CHIPS: usize = 0;
-const DEFAULT_BASE_SCORE: usize = 0;
+const DEFAULT_BASE_MULT: f64 = 0.0;
+const DEFAULT_BASE_CHIPS: f64 = 0.0;
+const DEFAULT_BASE_SCORE: f64 = 0.0;
 const DEFAULT_ANTE_START: usize = 1;
 const DEFAULT_ANTE_END: usize = 8;
 const DEFAULT_JOKER_SLOTS: usize = 5;
@@ -52,9 +52,9 @@ pub struct Config {
     pub money_per_hand: usize,
     pub interest_rate: f32,
     pub interest_max: usize,
-    pub base_mult: usize,
-    pub base_chips: usize,
-    pub base_score: usize,
+    pub base_mult: f64,
+    pub base_chips: f64,
+    pub base_score: f64,
     pub ante_start: usize,
     pub ante_end: usize,
     pub joker_slots: usize,

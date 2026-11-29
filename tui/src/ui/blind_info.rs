@@ -5,11 +5,11 @@ use balatro_rs::stage::Blind;
 /// doesn't depend on `self.blind` already being set to this blind, so it
 /// can be computed for all three (including the as-yet-unselected Boss) at
 /// any point in the run, not just while it's the active blind.
-pub fn required_score(game: &Game, blind: Blind) -> usize {
+pub fn required_score(game: &Game, blind: Blind) -> f64 {
     let base = game.ante_current.base();
     match blind {
         Blind::Small => base,
-        Blind::Big => (base as f32 * 1.5) as usize,
+        Blind::Big => base * 1.5,
         Blind::Boss => game.boss_required_score(),
     }
 }

@@ -157,74 +157,74 @@ impl Planetarium {
         Planetarium {
             highcard: Level {
                 level: 1,
-                chips: 5,
-                mult: 1,
+                chips: 5.0,
+                mult: 1.0,
                 plays: 0,
             },
             onepair: Level {
                 level: 1,
-                chips: 10,
-                mult: 2,
+                chips: 10.0,
+                mult: 2.0,
                 plays: 0,
             },
             twopair: Level {
                 level: 1,
-                chips: 20,
-                mult: 2,
+                chips: 20.0,
+                mult: 2.0,
                 plays: 0,
             },
             threeofkind: Level {
                 level: 1,
-                chips: 30,
-                mult: 3,
+                chips: 30.0,
+                mult: 3.0,
                 plays: 0,
             },
             straight: Level {
                 level: 1,
-                chips: 30,
-                mult: 4,
+                chips: 30.0,
+                mult: 4.0,
                 plays: 0,
             },
             flush: Level {
                 level: 1,
-                chips: 35,
-                mult: 4,
+                chips: 35.0,
+                mult: 4.0,
                 plays: 0,
             },
             fullhouse: Level {
                 level: 1,
-                chips: 40,
-                mult: 4,
+                chips: 40.0,
+                mult: 4.0,
                 plays: 0,
             },
             fourofkind: Level {
                 level: 1,
-                chips: 60,
-                mult: 7,
+                chips: 60.0,
+                mult: 7.0,
                 plays: 0,
             },
             straightflush: Level {
                 level: 1,
-                chips: 100,
-                mult: 8,
+                chips: 100.0,
+                mult: 8.0,
                 plays: 0,
             },
             fiveofkind: Level {
                 level: 1,
-                chips: 120,
-                mult: 12,
+                chips: 120.0,
+                mult: 12.0,
                 plays: 0,
             },
             flushhouse: Level {
                 level: 1,
-                chips: 140,
-                mult: 14,
+                chips: 140.0,
+                mult: 14.0,
                 plays: 0,
             },
             flushfive: Level {
                 level: 1,
-                chips: 160,
-                mult: 16,
+                chips: 160.0,
+                mult: 16.0,
                 plays: 0,
             },
         }
@@ -283,8 +283,8 @@ impl Planetarium {
         let (chips_step, mult_step) = Self::level_step(rank);
         let level = self.level_mut(rank);
         level.level += 1;
-        level.chips += chips_step;
-        level.mult += mult_step;
+        level.chips += chips_step as f64;
+        level.mult += mult_step as f64;
     }
 
     /// Reverses one level-up for the given rank, stopping at level 1
@@ -295,8 +295,8 @@ impl Planetarium {
         let (chips_step, mult_step) = Self::level_step(rank);
         let level = self.level_mut(rank);
         level.level -= 1;
-        level.chips = level.chips.saturating_sub(chips_step);
-        level.mult = level.mult.saturating_sub(mult_step);
+        level.chips = (level.chips - chips_step as f64).max(0.0);
+        level.mult = (level.mult - mult_step as f64).max(0.0);
     }
 
     /// Per-rank (chips, mult) step
@@ -409,8 +409,8 @@ mod tests {
         p.level_up(HandRank::HighCard);
         let after = p.level(HandRank::HighCard);
         assert_eq!(after.level, before.level + 1);
-        assert_eq!(after.chips, before.chips + 10);
-        assert_eq!(after.mult, before.mult + 1);
+        assert_eq!(after.chips, before.chips + 10.0);
+        assert_eq!(after.mult, before.mult + 1.0);
     }
 
     #[test]
@@ -422,8 +422,8 @@ mod tests {
         p.level_down(HandRank::OnePair);
         let after = p.level(HandRank::OnePair);
         assert_eq!(after.level, before.level - 1);
-        assert_eq!(after.chips, before.chips - 15);
-        assert_eq!(after.mult, before.mult - 1);
+        assert_eq!(after.chips, before.chips - 15.0);
+        assert_eq!(after.mult, before.mult - 1.0);
     }
 
     #[test]
@@ -440,13 +440,13 @@ mod tests {
         let mut p = Planetarium::new();
         let level = p.level_mut(HandRank::OnePair);
         level.level = 2;
-        level.chips = 0;
-        level.mult = 0;
+        level.chips = 0.0;
+        level.mult = 0.0;
         p.level_down(HandRank::OnePair);
         let after = p.level(HandRank::OnePair);
         assert_eq!(after.level, 1);
-        assert_eq!(after.chips, 0);
-        assert_eq!(after.mult, 0);
+        assert_eq!(after.chips, 0.0);
+        assert_eq!(after.mult, 0.0);
     }
 
     #[test]

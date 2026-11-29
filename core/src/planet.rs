@@ -37,8 +37,8 @@ mod tests {
         p.level_up(HandRank::HighCard);
         let after = p.level(HandRank::HighCard);
         assert_eq!(after.level, before.level + 1);
-        assert_eq!(after.chips, before.chips + 10);
-        assert_eq!(after.mult, before.mult + 1);
+        assert_eq!(after.chips, before.chips + 10.0);
+        assert_eq!(after.mult, before.mult + 1.0);
     }
 
     #[test]
@@ -48,8 +48,8 @@ mod tests {
         p.level_up(HandRank::ThreeOfAKind);
         let after = p.level(HandRank::ThreeOfAKind);
         assert_eq!(after.level, before.level + 1);
-        assert_eq!(after.chips, before.chips + 20);
-        assert_eq!(after.mult, before.mult + 2);
+        assert_eq!(after.chips, before.chips + 20.0);
+        assert_eq!(after.mult, before.mult + 2.0);
     }
 
     #[test]
@@ -61,11 +61,11 @@ mod tests {
         let sf_after = p.level(HandRank::StraightFlush);
         let rf_after = p.level(HandRank::RoyalFlush);
         assert_eq!(sf_after.level, sf_before.level + 1);
-        assert_eq!(sf_after.chips, sf_before.chips + 40);
-        assert_eq!(sf_after.mult, sf_before.mult + 4);
+        assert_eq!(sf_after.chips, sf_before.chips + 40.0);
+        assert_eq!(sf_after.mult, sf_before.mult + 4.0);
         assert_eq!(rf_after.level, rf_before.level + 1);
-        assert_eq!(rf_after.chips, rf_before.chips + 40);
-        assert_eq!(rf_after.mult, rf_before.mult + 4);
+        assert_eq!(rf_after.chips, rf_before.chips + 40.0);
+        assert_eq!(rf_after.mult, rf_before.mult + 4.0);
     }
 
     // RoyalFlush no longer has its own storage slot, it shares
@@ -97,8 +97,8 @@ mod tests {
         let mut p = Planetarium::new();
         p.level_up(HandRank::OnePair);
         let level = p.play(HandRank::OnePair);
-        assert_eq!(level.chips, 10 + 15);
-        assert_eq!(level.mult, 2 + 1);
+        assert_eq!(level.chips, 10.0 + 15.0);
+        assert_eq!(level.mult, 2.0 + 1.0);
         assert_eq!(level.plays, 1);
     }
 }

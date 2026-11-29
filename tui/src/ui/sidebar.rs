@@ -193,7 +193,7 @@ fn render_stats(f: &mut Frame, app: &AppState, inner: Rect) {
             ]);
             (line, lvl.chips, lvl.mult)
         }
-        None => (Line::from(""), 0, 0),
+        None => (Line::from(""), 0.0, 0.0),
     };
     lines.push(hand_name_line);
     lines.push(Line::from(vec![

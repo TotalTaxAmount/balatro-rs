@@ -45,6 +45,35 @@ fn default_true() -> bool {
     true
 }
 
+/// Clamp a scoring value to a non-negative `f64` without introducing NaN.
+/// Positive infinity is deliberately preserved: it is the explicit
+/// representation of a target or score beyond `f64`'s finite range.
+#[inline]
+fn sanitize_non_negative(value: f64) -> f64 {
+    if value.is_nan() || value < 0.0 {
+        0.0
+    } else {
+        value
+    }
+}
+
+/// Final per-hand score. The client floors `chips * mult`; keep that exact
+/// behavior without round-tripping through an integer. A zero operand wins
+/// over infinity (0 * inf would otherwise be NaN), so a zero-chip hand still
+/// scores zero even at an infinite target.
+#[inline]
+fn hand_score(chips: f64, mult: f64) -> f64 {
+    if chips == 0.0 || mult == 0.0 {
+        return 0.0;
+    }
+    let score = (chips * mult).floor();
+    if score.is_nan() {
+        0.0
+    } else {
+        score
+    }
+}
+
 /// How probabilistic scoring effects resolve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProbMode {
@@ -67,8 +96,8 @@ pub struct ScoreEvaluation {
     pub score: f64,
     /// Expected money gained during scoring, e.g. Business Card or Gold seals.
     pub money_delta: f64,
-    pub min_score: usize,
-    pub max_score: usize,
+    pub min_score: f64,
+    pub max_score: f64,
     /// Number of probabilistic scoring triggers encountered.
     pub triggers: usize,
     /// True for the deterministic case and for the exact branch enumeration.
@@ -123,19 +152,19 @@ pub struct Game {
     pub money: usize,
 
     // for scoring
-    pub chips: usize,
-    pub mult: usize,
-    /// Fractional part of the current mult. Balatro keeps mult as a number
-    /// (e.g. X1.5 on 1 Mult gives 1.5), so scoring must not floor at each
-    /// multiplicative step. `mult` holds the integer part; this holds the
-    /// remainder.
-    #[cfg_attr(feature = "serde", serde(skip))]
-    pub(crate) mult_frac: f64,
+    /// Current chips for the hand being scored. `f64` so endless-mode
+    /// values do not saturate; see `Ante::base`.
+    pub chips: f64,
+    /// Current mult for the hand being scored, including any fractional
+    /// part (e.g. X1.5 on 1 Mult gives 1.5). Kept as one `f64` instead of
+    /// an integer plus a separate fraction.
+    pub mult: f64,
     /// Multiplier applied by a Glass card when scored. Calibrated from the
     /// client's effect text because the value can differ between versions.
     #[cfg_attr(feature = "serde", serde(default = "default_glass_x_mult"))]
     pub glass_x_mult: f64,
-    pub score: usize,
+    /// Running score for the current blind.
+    pub score: f64,
     pub prob_mult: u32,
     /// Use the analytic expected-value path for independent scoring
     /// probabilities. Set false to force the bit-exact branch enumeration.
@@ -170,7 +199,7 @@ pub struct Game {
     /// from the ante table. Used when mirroring a live game, where the client
     /// is the authority on the current blind's target.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub required_score_override: Option<usize>,
+    pub required_score_override: Option<f64>,
 
     // shared game-level history some jokers key off (RideTheBus, Obelisk, etc)
     #[cfg_attr(feature = "serde", serde(default))]
@@ -284,7 +313,7 @@ pub struct Game {
 
     pub last_consumable_used: Option<Consumable>,
     #[cfg_attr(feature = "serde", serde(default))]
-    pub last_score: usize,
+    pub last_score: f64,
     #[cfg_attr(feature = "serde", serde(default = "default_reroll_cost"))]
     pub reroll_cost: usize,
 
@@ -377,7 +406,6 @@ impl Game {
             money: config.money_start,
             chips: config.base_chips,
             mult: config.base_mult,
-            mult_frac: 0.0,
             glass_x_mult: default_glass_x_mult(),
             score: config.base_score,
             prob_mult: 1,
@@ -430,7 +458,7 @@ impl Game {
             event_queue: Vec::new(),
             first_face_id: None,
             last_consumable_used: None,
-            last_score: 0,
+            last_score: 0.0,
             reroll_cost: default_reroll_cost(),
             tarot_prev_stage: None,
             spectral_prev_stage: None,
@@ -1307,32 +1335,37 @@ impl Game {
         all
     }
 
-    /// Current mult including its fractional part.
+    /// Current mult, including its fractional part.
     #[inline]
     pub fn mult_value(&self) -> f64 {
-        self.mult as f64 + self.mult_frac
+        self.mult
     }
 
-    /// Set the full mult value, splitting it into integer and fractional parts.
+    /// Set the full mult value. Negative and NaN inputs are clamped to zero
+    /// so a malformed effect can never poison a whole scoring pass.
     #[inline]
     pub fn set_mult_value(&mut self, value: f64) {
-        let value = value.max(0.0);
-        self.mult = value.floor() as usize;
-        self.mult_frac = value - self.mult as f64;
+        self.mult = sanitize_non_negative(value);
     }
 
-    /// Multiply the full mult value while preserving fractions.
+    /// Multiply mult by `factor` while preserving fractions. Infinity is
+    /// allowed to propagate (it represents an unbounded score), NaN is not.
     #[inline]
     pub fn multiply_mult(&mut self, factor: f64) {
-        let value = self.mult_value() * factor;
-        self.set_mult_value(value);
+        self.set_mult_value(self.mult * factor);
     }
 
-    /// Add to the full mult value while preserving fractions.
+    /// Add to mult while preserving fractions.
+    #[inline]
+    pub fn add_mult(&mut self, add: f64) {
+        self.set_mult_value(self.mult + add);
+    }
+
+    /// Legacy alias for [`Game::add_mult`] kept for callers written against
+    /// the old integer-plus-fraction representation.
     #[inline]
     pub fn add_mult_frac(&mut self, add: f64) {
-        let value = self.mult_value() + add;
-        self.set_mult_value(value);
+        self.add_mult(add);
     }
 
     fn normalized_probability(&self, numerator: u32, denominator: u32) -> (u32, u32, f64) {
@@ -1695,7 +1728,7 @@ impl Game {
 
         if triggers.is_empty() && ranges.is_empty() {
             return Some(ScoreEvaluation {
-                score: score as f64,
+                score: score,
                 money_delta,
                 min_score: score,
                 max_score: score,
@@ -1715,7 +1748,7 @@ impl Game {
         let high = self.calc_score_scripted(made, &available, &triggers, &ranges, true, true)?;
 
         Some(ScoreEvaluation {
-            score: score as f64,
+            score: score,
             money_delta,
             min_score: low.min(high),
             max_score: low.max(high),
@@ -1737,7 +1770,7 @@ impl Game {
         ranges: &[(f64, f64)],
         success: bool,
         range_max: bool,
-    ) -> Option<usize> {
+    ) -> Option<f64> {
         let mut game = self.clone();
         game.available = available.clone();
         game.plays = self.plays.saturating_sub(1);
@@ -1793,7 +1826,7 @@ impl Game {
             let score = game.calc_score(made);
             let money_delta = game.available_money() - self.available_money();
             return Some(ScoreEvaluation {
-                score: score as f64,
+                score: score,
                 money_delta: money_delta as f64,
                 min_score: score,
                 max_score: score,
@@ -1835,7 +1868,7 @@ impl Game {
                 collect_jokers,
             );
             return Some(ScoreEvaluation {
-                score: mid.0 as f64,
+                score: mid.0,
                 money_delta: mid.1 as f64,
                 min_score: min.0,
                 max_score: max.0,
@@ -1851,8 +1884,8 @@ impl Game {
         if triggers.len() <= MAX_EXACT_TRIGGERS {
             let mut expected_score = 0.0;
             let mut expected_money = 0.0;
-            let mut min_score = usize::MAX;
-            let mut max_score = 0;
+            let mut min_score: f64 = f64::INFINITY;
+            let mut max_score: f64 = 0.0;
             let mut jokers_after = if collect_jokers {
                 self.jokers.clone()
             } else {
@@ -1886,7 +1919,7 @@ impl Game {
                     };
                 }
 
-                expected_score += score as f64 * weight;
+                expected_score += score * weight;
                 expected_money += money_delta as f64 * weight;
                 min_score = min_score.min(score);
                 max_score = max_score.max(score);
@@ -1932,8 +1965,8 @@ impl Game {
         let mut rng = rand::thread_rng();
         let mut total_score = 0.0;
         let mut total_money = 0.0;
-        let mut min_score = usize::MAX;
-        let mut max_score = 0;
+        let mut min_score: f64 = f64::INFINITY;
+        let mut max_score: f64 = 0.0;
         let mut jokers_after = if collect_jokers {
             self.jokers.clone()
         } else {
@@ -1957,7 +1990,7 @@ impl Game {
 
             let score = game.calc_score(made.clone());
             let money_delta = game.available_money() - self.available_money();
-            total_score += score as f64;
+            total_score += score;
             total_money += money_delta as f64;
             min_score = min_score.min(score);
             max_score = max_score.max(score);
@@ -1977,13 +2010,13 @@ impl Game {
         })
     }
 
-    pub fn calc_score(&mut self, hand: MadeHand) -> usize {
+    pub fn calc_score(&mut self, hand: MadeHand) -> f64 {
         self.calc_score_inner(hand, None)
     }
 
     /// Same scoring pass as `calc_score`, plus an ordered `ScoreTrace` of
     /// every chips/mult contribution along the way.
-    pub fn calc_score_traced(&mut self, hand: MadeHand) -> (usize, ScoreTrace) {
+    pub fn calc_score_traced(&mut self, hand: MadeHand) -> (f64, ScoreTrace) {
         let mut trace = ScoreTrace::default();
         let score = self.calc_score_inner(hand, Some(&mut trace));
         (score, trace)
@@ -1993,8 +2026,8 @@ impl Game {
         &self,
         trace: &mut Option<&mut ScoreTrace>,
         source: ScoreSource,
-        chips_before: usize,
-        mult_before: usize,
+        chips_before: f64,
+        mult_before: f64,
         retrigger: bool,
     ) {
         let Some(t) = trace else {
@@ -2011,7 +2044,6 @@ impl Game {
             chips_after: self.chips,
             mult_before,
             mult_after: self.mult,
-            mult_frac_after: self.mult_frac,
             retrigger,
         });
     }
@@ -2038,11 +2070,7 @@ impl Game {
         n
     }
 
-    fn calc_score_inner(
-        &mut self,
-        mut hand: MadeHand,
-        mut trace: Option<&mut ScoreTrace>,
-    ) -> usize {
+    fn calc_score_inner(&mut self, mut hand: MadeHand, mut trace: Option<&mut ScoreTrace>) -> f64 {
         self.boss_triggered_this_hand = false;
         self.first_face_id = None;
 
@@ -2095,7 +2123,7 @@ impl Game {
                 .filter(|joker| matches!(joker, Jokers::Matador(_)))
                 .count();
             self.money += 8 * matadors;
-            return 0;
+            return 0.0;
         }
 
         // Space Joker upgrades the hand before its base chips/mult are read.
@@ -2112,11 +2140,12 @@ impl Game {
         let level = self.planetarium.play(hand.rank);
         let (level_chips, level_mult) = if self.active_boss() == Some(BossBlind::Flint) {
             // Client (blind.lua): max(floor(mult/2 + 0.5), 1) and
-            // max(floor(chips/2 + 0.5), 0). Integer form is exact here.
+            // max(floor(chips/2 + 0.5), 0). Keep the floor explicit now
+            // that level values are `f64`.
             self.boss_triggered_this_hand = true;
             (
-                ((level.chips + 1) / 2).max(0),
-                ((level.mult + 1) / 2).max(1),
+                ((level.chips + 1.0) / 2.0).floor().max(0.0),
+                ((level.mult + 1.0) / 2.0).floor().max(1.0),
             )
         } else {
             (level.chips, level.mult)
@@ -2198,11 +2227,11 @@ impl Game {
 
                 // stone has no rank, skip normal chip value
                 if card.enhancement != Some(Enhancement::Stone) {
-                    self.chips += card.chips();
+                    self.chips += card.chips() as f64;
                 }
                 match card.enhancement {
-                    Some(Enhancement::Bonus) => self.chips += 30,
-                    Some(Enhancement::Mult) => self.mult += 4,
+                    Some(Enhancement::Bonus) => self.chips += 30.0,
+                    Some(Enhancement::Mult) => self.mult += 4.0,
                     Some(Enhancement::Glass) => self.multiply_mult(self.glass_x_mult),
                     Some(Enhancement::Lucky) => {
                         let mut triggered = false;
@@ -2215,8 +2244,8 @@ impl Game {
                     _ => {}
                 }
                 match card.edition {
-                    Edition::Foil => self.chips += 50,
-                    Edition::Holographic => self.mult += 10,
+                    Edition::Foil => self.chips += 50.0,
+                    Edition::Holographic => self.mult += 10.0,
                     Edition::Polychrome => self.multiply_mult(1.5),
                     _ => {}
                 }
@@ -2267,10 +2296,10 @@ impl Game {
                 for trig in 0..self.trigger_count_played(&card, is_first) {
                     let chips_before = self.chips;
                     let mult_before = self.mult;
-                    self.chips += 50;
+                    self.chips += 50.0;
                     match card.edition {
-                        Edition::Foil => self.chips += 50,
-                        Edition::Holographic => self.mult += 10,
+                        Edition::Foil => self.chips += 50.0,
+                        Edition::Holographic => self.mult += 10.0,
                         Edition::Polychrome => self.multiply_mult(1.5),
                         _ => {}
                     }
@@ -2342,8 +2371,8 @@ impl Game {
             let chips_before = self.chips;
             let mult_before = self.mult;
             match joker.edition() {
-                Edition::Foil => self.chips += 50,
-                Edition::Holographic => self.mult += 10,
+                Edition::Foil => self.chips += 50.0,
+                Edition::Holographic => self.mult += 10.0,
                 _ => {}
             }
             self.record_step(
@@ -2452,17 +2481,21 @@ impl Game {
         self.last_hand_rank = Some(hand.rank);
 
         // compute score
-        let score = (self.chips as f64 * self.mult_value()).floor() as usize;
+        let score = hand_score(self.chips, self.mult);
 
         // reset chips and mult
         self.mult = self.config.base_mult;
-        self.mult_frac = 0.0;
         self.chips = self.config.base_chips;
 
         score
     }
 
-    pub fn required_score(&self) -> usize {
+    /// Target score for the current blind.
+    ///
+    /// Every step stays in `f64`. `Ante::base` already returns infinity past
+    /// ante 38, and infinity propagates through the 1.5x / boss multipliers
+    /// instead of saturating to an integer.
+    pub fn required_score(&self) -> f64 {
         if let Some(score) = self.required_score_override {
             return score;
         }
@@ -2470,14 +2503,14 @@ impl Game {
         match self.blind {
             None => base,
             Some(Blind::Small) => base,
-            Some(Blind::Big) => (base as f32 * 1.5) as usize,
+            Some(Blind::Big) => base * 1.5,
             Some(Blind::Boss) => base * Self::boss_score_multiplier(self.active_boss()),
         }
     }
 
     /// The score the upcoming Boss Blind will require, based on
     /// `current_boss`, valid before boss blind is active.
-    pub fn boss_required_score(&self) -> usize {
+    pub fn boss_required_score(&self) -> f64 {
         self.ante_current.base() * Self::boss_score_multiplier(self.current_boss)
     }
 
@@ -2729,19 +2762,19 @@ impl Game {
         self.total_cards_discarded = count;
     }
 
-    fn boss_score_multiplier(boss: Option<BossBlind>) -> usize {
+    fn boss_score_multiplier(boss: Option<BossBlind>) -> f64 {
         match boss {
-            Some(BossBlind::Wall) => 4,
-            Some(BossBlind::VioletVessel) => 6,
-            Some(BossBlind::Needle) => 1,
-            _ => 2,
+            Some(BossBlind::Wall) => 4.0,
+            Some(BossBlind::VioletVessel) => 6.0,
+            Some(BossBlind::Needle) => 1.0,
+            _ => 2.0,
         }
     }
 
     /// Mr. Bones saves a losing final hand when at least 25% of the target
     /// was scored. The joker destroys itself.
     fn try_mr_bones(&mut self) -> bool {
-        if self.score.saturating_mul(4) < self.required_score() {
+        if self.score * 4.0 < self.required_score() {
             return false;
         }
         if let Some(idx) = self
@@ -3412,7 +3445,7 @@ impl Game {
     }
 
     // Returns true if should clear blind after, false if not.
-    pub(crate) fn handle_score(&mut self, score: usize) -> Result<bool, GameError> {
+    pub(crate) fn handle_score(&mut self, score: f64) -> Result<bool, GameError> {
         // can only handle score if stage is blind
         if !self.stage.is_blind() {
             return Err(GameError::InvalidStage);
@@ -4071,7 +4104,7 @@ mod tests {
         let g = Game::default();
         assert_eq!(g.available.cards().len(), 0);
         assert_eq!(g.deck.len(), 52);
-        assert_eq!(g.mult, 0);
+        assert_eq!(g.mult, 0.0);
     }
 
     #[test]
@@ -4154,7 +4187,7 @@ mod tests {
         let cards = vec![ace, king, jack];
         let hand = SelectHand::new(cards).best_hand().unwrap();
         let score = g.calc_score(hand);
-        assert_eq!(score, 16);
+        assert_eq!(score, 16.0);
 
         // Score [Kd, Kd, Ah]
         // Pair (level 1) -> chips=10, mult=2
@@ -4163,7 +4196,7 @@ mod tests {
         let cards = vec![king, king, ace];
         let hand = SelectHand::new(cards).best_hand().unwrap();
         let score = g.calc_score(hand);
-        assert_eq!(score, 60);
+        assert_eq!(score, 60.0);
 
         // Score [Ah, Ah, Ah, Kd]
         // Three of kind (level 1) -> chips=30, mult=3
@@ -4172,7 +4205,7 @@ mod tests {
         let cards = vec![ace, ace, ace, king];
         let hand = SelectHand::new(cards).best_hand().unwrap();
         let score = g.calc_score(hand);
-        assert_eq!(score, 189);
+        assert_eq!(score, 189.0);
 
         // Score [Kd, Kd, Kd, Kd, Ah]
         // Four of kind (level 1) -> chips=60, mult=7
@@ -4181,7 +4214,7 @@ mod tests {
         let cards = vec![king, king, king, king, ace];
         let hand = SelectHand::new(cards).best_hand().unwrap();
         let score = g.calc_score(hand);
-        assert_eq!(score, 700);
+        assert_eq!(score, 700.0);
 
         // Score [Jc, Jc, Jc, Jc, Jc]
         // Flush five (level 1) -> chips=160, mult=16
@@ -4190,7 +4223,7 @@ mod tests {
         let cards = vec![jack, jack, jack, jack, jack];
         let hand = SelectHand::new(cards).best_hand().unwrap();
         let score = g.calc_score(hand);
-        assert_eq!(score, 3360);
+        assert_eq!(score, 3360.0);
     }
 
     #[test]
@@ -4232,7 +4265,7 @@ mod tests {
         // Same fixture as test_calc_score's first case, best hand is the ace alone.
         let hand = SelectHand::new(vec![ace, king, jack]).best_hand().unwrap();
         let (score, trace) = g.calc_score_traced(hand);
-        assert_eq!(score, 16);
+        assert_eq!(score, 16.0);
 
         assert_eq!(trace.0.len(), 2);
 
@@ -4240,17 +4273,17 @@ mod tests {
             trace.0[0].source,
             ScoreSource::HandLevel(HandRank::HighCard)
         );
-        assert_eq!(trace.0[0].chips_before, 0);
-        assert_eq!(trace.0[0].chips_after, 5);
-        assert_eq!(trace.0[0].mult_before, 0);
-        assert_eq!(trace.0[0].mult_after, 1);
+        assert_eq!(trace.0[0].chips_before, 0.0);
+        assert_eq!(trace.0[0].chips_after, 5.0);
+        assert_eq!(trace.0[0].mult_before, 0.0);
+        assert_eq!(trace.0[0].mult_after, 1.0);
         assert!(!trace.0[0].retrigger);
 
         assert_eq!(trace.0[1].source, ScoreSource::PlayedCard(ace));
-        assert_eq!(trace.0[1].chips_before, 5);
-        assert_eq!(trace.0[1].chips_after, 16);
-        assert_eq!(trace.0[1].mult_before, 1);
-        assert_eq!(trace.0[1].mult_after, 1);
+        assert_eq!(trace.0[1].chips_before, 5.0);
+        assert_eq!(trace.0[1].chips_after, 16.0);
+        assert_eq!(trace.0[1].mult_before, 1.0);
+        assert_eq!(trace.0[1].mult_after, 1.0);
         assert!(!trace.0[1].retrigger);
     }
 
@@ -4275,13 +4308,13 @@ mod tests {
             .collect();
         assert_eq!(held_steps.len(), 1);
         assert_eq!(held_steps[0].source, ScoreSource::HeldCard(steel_king));
-        assert_eq!(held_steps[0].mult_before, 2);
-        assert_eq!(held_steps[0].mult_after, 3);
+        assert_eq!(held_steps[0].mult_before, 2.0);
+        assert_eq!(held_steps[0].mult_after, 3.0);
         assert_eq!(held_steps[0].chips_before, held_steps[0].chips_after);
 
         // Pair (level 1): 10 chips, 2 mult. Played (2 aces): +11+11 chips.
         // Held Steel king: mult 2 -> 3. (10 + 22) * 3 = 96.
-        assert_eq!(score, 96);
+        assert_eq!(score, 96.0);
     }
 
     #[test]
@@ -4293,14 +4326,14 @@ mod tests {
 
         // Not enough to pass
         let required = g.required_score();
-        let score = required - 1;
+        let score = required - 1.0;
 
         let passed = g.handle_score(score).unwrap();
         assert!(!passed);
         assert_eq!(g.score, score);
 
         // Enough to pass now
-        let passed = g.handle_score(1).unwrap();
+        let passed = g.handle_score(1.0).unwrap();
         assert!(passed);
         assert_eq!(g.score, required);
         assert_eq!(g.stage, Stage::PostBlind());
@@ -4547,7 +4580,7 @@ mod tests {
             stage: Stage::Blind(Blind::Boss),
             ..Default::default()
         };
-        g.required_score_override = Some(1_000_000);
+        g.required_score_override = Some(1_000_000.0);
         g.plays = 4;
         g.discards_remaining = g.discards_per_round();
         g.deck = Deck::from_cards(deck);
@@ -5031,7 +5064,7 @@ mod tests {
         g.blind = Some(Blind::Boss);
         g.stage = Stage::Blind(Blind::Boss);
         g.score = g.required_score();
-        g.handle_score(0).expect("boss cleared");
+        g.handle_score(0.0).expect("boss cleared");
         assert_eq!(g.ante_current, Ante::Two);
         assert!(g.played_this_ante().is_empty());
     }
@@ -5123,12 +5156,12 @@ mod tests {
         // doesn't debuff heart
         let king_h = Card::new(Value::King, Suit::Heart);
         let hand = SelectHand::new(vec![king_h]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 15);
+        assert_eq!(g.calc_score(hand), 15.0);
 
         // debuffs club
         let king_c = Card::new(Value::King, Suit::Club);
         let hand = SelectHand::new(vec![king_c]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5140,7 +5173,7 @@ mod tests {
         };
         let king = Card::new(Value::King, Suit::Spade);
         let hand = SelectHand::new(vec![king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5152,7 +5185,7 @@ mod tests {
         };
         let king = Card::new(Value::King, Suit::Heart);
         let hand = SelectHand::new(vec![king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5164,7 +5197,7 @@ mod tests {
         };
         let king = Card::new(Value::King, Suit::Diamond);
         let hand = SelectHand::new(vec![king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5176,13 +5209,13 @@ mod tests {
         };
         let king = Card::new(Value::King, Suit::Heart);
         let king_hand = SelectHand::new(vec![king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(king_hand), 5);
+        assert_eq!(g.calc_score(king_hand), 5.0);
 
         // Non-face card in the same round, unaffected by Plant.
         // (5 + 10) * 1 = 15.
         let ten = Card::new(Value::Ten, Suit::Heart);
         let ten_hand = SelectHand::new(vec![ten]).best_hand().unwrap();
-        assert_eq!(g.calc_score(ten_hand), 15);
+        assert_eq!(g.calc_score(ten_hand), 15.0);
     }
 
     #[test]
@@ -5217,7 +5250,7 @@ mod tests {
             ..Default::default()
         };
         // High Card: (5 + 11) * 1 = 16; the charge does not affect score.
-        assert_eq!(g.calc_score(hand.clone()), 16);
+        assert_eq!(g.calc_score(hand.clone()), 16.0);
         assert_eq!(g.money, 7);
         assert_eq!(g.debt, 0);
         assert!(g.boss_triggered_this_hand);
@@ -5226,7 +5259,7 @@ mod tests {
         // negative G.GAME.dollars.
         g.money = 1;
         g.debt = 0;
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
         assert_eq!(g.money, 0);
         assert_eq!(g.debt, 2);
     }
@@ -5265,7 +5298,7 @@ mod tests {
             money: 10,
             ..Default::default()
         };
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
         assert_eq!(g.money, 0);
         assert_eq!(g.debt, 0);
         assert!(g.boss_triggered_this_hand);
@@ -5283,7 +5316,7 @@ mod tests {
             money: 10,
             ..Default::default()
         };
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
         assert_eq!(g.money, 10);
         assert!(!g.boss_triggered_this_hand);
     }
@@ -5307,8 +5340,8 @@ mod tests {
         };
 
         // Bull would add $10 * 2 = 20 chips if it still saw the money.
-        assert_eq!(make(HandRank::Flush).calc_score(hand.clone()), 36);
-        assert_eq!(make(HandRank::HighCard).calc_score(hand), 16);
+        assert_eq!(make(HandRank::Flush).calc_score(hand.clone()), 36.0);
+        assert_eq!(make(HandRank::HighCard).calc_score(hand), 16.0);
     }
 
     #[test]
@@ -5367,7 +5400,7 @@ mod tests {
 
         // A boss-start play scores normally: (5 + 11) * 1 = 16.
         let hand = SelectHand::new(vec![fresh]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
 
         // Luchador disables the boss and clears the inherited debuffs.
         g.jokers.push(Jokers::Luchador(Luchador::default()));
@@ -5382,7 +5415,7 @@ mod tests {
         g.blind = Some(Blind::Boss);
         g.current_boss = Some(BossBlind::Wall);
         g.score = g.required_score();
-        g.handle_score(0).expect("boss cleared");
+        g.handle_score(0.0).expect("boss cleared");
         assert!(g.played_this_ante().is_empty());
     }
 
@@ -5404,7 +5437,7 @@ mod tests {
         g.jokers.push(Jokers::TheJoker(TheJoker::default()));
         g.register_jokers();
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 25);
+        assert_eq!(g.calc_score(hand), 25.0);
     }
 
     #[test]
@@ -5427,7 +5460,7 @@ mod tests {
 
         // The next play scores normally: (5 + 11) * 1 = 16.
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
     }
 
     #[test]
@@ -5508,13 +5541,13 @@ mod tests {
         let mut wild_ace = Card::new(Value::Ace, Suit::Heart);
         wild_ace.enhancement = Some(Enhancement::Wild);
         let wild_hand = SelectHand::new(vec![wild_ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(wild_hand), 5);
+        assert_eq!(g.calc_score(wild_hand), 5.0);
 
         // Control: a genuinely Heart (non-Wild) card isn't debuffed by Window.
         // (5 + 11) * 1 = 16.
         let plain_ace = Card::new(Value::Ace, Suit::Heart);
         let plain_hand = SelectHand::new(vec![plain_ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(plain_hand), 16);
+        assert_eq!(g.calc_score(plain_hand), 16.0);
     }
 
     #[test]
@@ -5530,7 +5563,7 @@ mod tests {
         let mut stone = Card::new(Value::Two, Suit::Club);
         stone.enhancement = Some(Enhancement::Stone);
         let hand = SelectHand::new(vec![ace, stone]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 66);
+        assert_eq!(g.calc_score(hand), 66.0);
     }
 
     #[test]
@@ -5545,7 +5578,7 @@ mod tests {
         };
         let king = Card::new(Value::King, Suit::Club);
         let hand = SelectHand::new(vec![king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 15);
+        assert_eq!(g.calc_score(hand), 15.0);
     }
 
     #[test]
@@ -5563,7 +5596,7 @@ mod tests {
         let king2 = Card::new(Value::King, Suit::Club);
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
         assert_eq!(hand.rank, HandRank::OnePair);
-        assert_eq!(g.calc_score(hand), 20);
+        assert_eq!(g.calc_score(hand), 20.0);
     }
 
     #[test]
@@ -5612,7 +5645,7 @@ mod tests {
         let mut king = Card::new(Value::King, Suit::Club);
         king.seal = Some(Seal::Red);
         let hand = SelectHand::new(vec![king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 5);
+        assert_eq!(g.calc_score(hand), 5.0);
     }
 
     #[test]
@@ -5715,7 +5748,7 @@ mod tests {
             blind: Some(Blind::Boss),
             ..Default::default()
         };
-        assert_eq!(g.required_score(), 300 * 4);
+        assert_eq!(g.required_score(), 300.0 * 4.0);
     }
 
     #[test]
@@ -5725,7 +5758,7 @@ mod tests {
             blind: Some(Blind::Boss),
             ..Default::default()
         };
-        assert_eq!(g.required_score(), 300 * 6);
+        assert_eq!(g.required_score(), 300.0 * 6.0);
     }
 
     #[test]
@@ -5735,7 +5768,7 @@ mod tests {
             blind: Some(Blind::Boss),
             ..Default::default()
         };
-        assert_eq!(g.required_score(), 300);
+        assert_eq!(g.required_score(), 300.0);
     }
 
     #[test]
@@ -5781,7 +5814,7 @@ mod tests {
             blind: Some(Blind::Boss),
             ..Default::default()
         };
-        assert_eq!(g.required_score(), 300 * 2);
+        assert_eq!(g.required_score(), 300.0 * 2.0);
     }
 
     #[test]
@@ -5792,7 +5825,7 @@ mod tests {
             boss_disabled_by_luchador: true,
             ..Default::default()
         };
-        assert_eq!(g.required_score(), 300 * 2);
+        assert_eq!(g.required_score(), 300.0 * 2.0);
     }
 
     #[test]
@@ -5805,8 +5838,8 @@ mod tests {
         };
         // required_score() reflects the *current* blind (Big), not Boss -
         // boss_required_score() previews the upcoming Boss's number instead.
-        assert_eq!(g.required_score(), (300f32 * 1.5) as usize);
-        assert_eq!(g.boss_required_score(), 300 * 4);
+        assert_eq!(g.required_score(), 300.0 * 1.5);
+        assert_eq!(g.boss_required_score(), 300.0 * 4.0);
     }
 
     // --- Group C: hand-level chip/mult halving (Flint) ---
@@ -5823,7 +5856,7 @@ mod tests {
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
         // OnePair level 1: (10, 2) -> floor(10/2 + 0.5)=5, floor(2/2 + 0.5)=1.
         // Cards unaffected: +20 chips. (5 + 20) * 1 = 25.
-        assert_eq!(g.calc_score(hand), 25);
+        assert_eq!(g.calc_score(hand), 25.0);
     }
 
     #[test]
@@ -5837,7 +5870,7 @@ mod tests {
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
         // HighCard level 1: (5, 1) -> client formula yields (3, 1), not (2, 0).
         // Ace contributes 11 chips: (3 + 11) * 1 = 14.
-        assert_eq!(g.calc_score(hand), 14);
+        assert_eq!(g.calc_score(hand), 14.0);
     }
 
     #[test]
@@ -5855,7 +5888,7 @@ mod tests {
         let hand = SelectHand::new(hand).best_hand().unwrap();
         // ThreeOfAKind level 1: (30, 3) -> (15, 2) (mult 1.5 rounds up).
         // Cards add 30 chips: (15 + 30) * 2 = 90.
-        assert_eq!(g.calc_score(hand), 90);
+        assert_eq!(g.calc_score(hand), 90.0);
     }
 
     #[test]
@@ -5888,7 +5921,7 @@ mod tests {
         ])
         .best_hand()
         .unwrap();
-        assert_eq!(g.calc_score(hand), 0);
+        assert_eq!(g.calc_score(hand), 0.0);
         assert!(g.boss_triggered_this_hand);
     }
 
@@ -5908,7 +5941,7 @@ mod tests {
         ])
         .best_hand()
         .unwrap();
-        assert!(g.calc_score(hand) > 0);
+        assert!(g.calc_score(hand) > 0.0);
     }
 
     #[test]
@@ -5929,7 +5962,7 @@ mod tests {
         .best_hand()
         .unwrap();
         // The whole hand is debuffed: the Mult King contributes nothing.
-        assert_eq!(g.calc_score(hand), 0);
+        assert_eq!(g.calc_score(hand), 0.0);
         assert!(g.boss_triggered_this_hand);
     }
 
@@ -5989,7 +6022,7 @@ mod tests {
                 ..Default::default()
             };
             let made = SelectHand::new(cards.clone()).best_hand().unwrap();
-            let pure = g.calc_score_pure(&cards).expect("legal play").score as usize;
+            let pure = g.calc_score_pure(&cards).expect("legal play").score;
             let exact = g.calc_score(made);
             assert_eq!(pure, exact, "pure scorer disagreed for {boss:?}");
         }
@@ -6011,7 +6044,7 @@ mod tests {
             stage: Stage::Blind(Blind::Boss),
             ..Default::default()
         };
-        g.required_score_override = Some(1_000_000);
+        g.required_score_override = Some(1_000_000.0);
         g.plays = 4;
         g
     }
@@ -6089,8 +6122,8 @@ mod tests {
         g.available = Available::from_cards(full_house.iter().map(|card| (*card, false)).collect());
         let evaluation = g.calc_score_pure(&full_house).expect("legal play");
         assert_eq!(evaluation.score, 0.0);
-        assert_eq!(evaluation.min_score, 0);
-        assert_eq!(evaluation.max_score, 0);
+        assert_eq!(evaluation.min_score, 0.0);
+        assert_eq!(evaluation.max_score, 0.0);
     }
 
     #[test]
@@ -6111,7 +6144,7 @@ mod tests {
         g.available = Available::from_cards(full_house.iter().map(|card| (*card, false)).collect());
         let hand = SelectHand::new(full_house).best_hand().unwrap();
         let money_before = g.money;
-        assert_eq!(g.calc_score(hand), 0);
+        assert_eq!(g.calc_score(hand), 0.0);
         assert_eq!(g.money, money_before + 8);
         assert!(g.boss_triggered_this_hand);
     }
@@ -6125,7 +6158,7 @@ mod tests {
             stage: Stage::Blind(Blind::Boss),
             ..Default::default()
         };
-        g.required_score_override = Some(1_000_000);
+        g.required_score_override = Some(1_000_000.0);
         g.plays = 4;
         g
     }
@@ -6199,8 +6232,8 @@ mod tests {
         g.available = Available::from_cards(repeated.iter().map(|card| (*card, false)).collect());
         let evaluation = g.calc_score_pure(&repeated).expect("legal play");
         assert_eq!(evaluation.score, 0.0);
-        assert_eq!(evaluation.min_score, 0);
-        assert_eq!(evaluation.max_score, 0);
+        assert_eq!(evaluation.min_score, 0.0);
+        assert_eq!(evaluation.max_score, 0.0);
     }
 
     // --- Group D: delevel by one (Arm) ---
@@ -6219,7 +6252,7 @@ mod tests {
         let king2 = Card::new(Value::King, Suit::Diamond);
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
         // (25 + 20) * 3 = 135, NOT level-1 (10 + 20) * 2 = 60.
-        assert_eq!(g.calc_score(hand), 135);
+        assert_eq!(g.calc_score(hand), 135.0);
     }
 
     #[test]
@@ -6249,7 +6282,7 @@ mod tests {
         let king2 = Card::new(Value::King, Suit::Diamond);
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
         // Already level 1: (10 + 20) * 2 = 60, unaffected.
-        assert_eq!(g.calc_score(hand), 60);
+        assert_eq!(g.calc_score(hand), 60.0);
         assert_eq!(g.planetarium.level(HandRank::OnePair).level, 1);
     }
 
@@ -6472,7 +6505,7 @@ mod tests {
             stage: Stage::Blind(Blind::Boss),
             ..Default::default()
         };
-        g.required_score_override = Some(1_000_000);
+        g.required_score_override = Some(1_000_000.0);
         g.plays = 4;
         g.discards_remaining = 4;
         g.config.available = played.len() + held.len();
@@ -6505,7 +6538,7 @@ mod tests {
         let before_discards = g.discards_remaining;
 
         g.play_selected().expect("can play");
-        assert_eq!(g.score, 16, "the played Ace still scores normally");
+        assert_eq!(g.score, 16.0, "the played Ace still scores normally");
         assert_eq!(g.discards_remaining, before_discards);
         assert_eq!(g.plays, 3);
 
@@ -6557,7 +6590,7 @@ mod tests {
         let mut g = hook_game(&[ace], &[sealed]);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
 
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
         assert_eq!(g.consumables.len(), 1);
         assert!(matches!(g.consumables[0], Consumable::Tarot(_)));
     }
@@ -6682,7 +6715,7 @@ mod tests {
         let mut ace = Card::new(Value::Ace, Suit::Heart);
         ace.enhancement = Some(Enhancement::Bonus);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 46);
+        assert_eq!(g.calc_score(hand), 46.0);
     }
 
     #[test]
@@ -6692,7 +6725,7 @@ mod tests {
         let mut ace = Card::new(Value::Ace, Suit::Heart);
         ace.enhancement = Some(Enhancement::Mult);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 80);
+        assert_eq!(g.calc_score(hand), 80.0);
     }
 
     #[test]
@@ -6702,7 +6735,7 @@ mod tests {
         let mut ace = Card::new(Value::Ace, Suit::Heart);
         ace.enhancement = Some(Enhancement::Glass);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 32);
+        assert_eq!(g.calc_score(hand), 32.0);
     }
 
     #[test]
@@ -6714,7 +6747,7 @@ mod tests {
         let mut stone = Card::new(Value::Two, Suit::Diamond);
         stone.enhancement = Some(Enhancement::Stone);
         let hand = SelectHand::new(vec![ace, stone]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 66);
+        assert_eq!(g.calc_score(hand), 66.0);
     }
 
     #[test]
@@ -6729,7 +6762,7 @@ mod tests {
         steel_king.enhancement = Some(Enhancement::Steel);
         g.available.extend(vec![steel_king]);
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 90);
+        assert_eq!(g.calc_score(hand), 90.0);
     }
 
     #[test]
@@ -6773,7 +6806,7 @@ mod tests {
         let mut g = Game::default();
         let hand = SelectHand::new(vec![stone]).best_hand().unwrap();
         // High Card base 5 chips and the Stone kicker's +50 chips.
-        assert_eq!(g.calc_score(hand), 55);
+        assert_eq!(g.calc_score(hand), 55.0);
     }
 
     #[test]
@@ -6787,7 +6820,7 @@ mod tests {
 
         let mut g = Game::default();
         // (5 + 11 + 50) chips * 1.5 = 99; Gold seal pays $3.
-        assert_eq!(g.calc_score(hand), 99);
+        assert_eq!(g.calc_score(hand), 99.0);
         assert_eq!(g.money, 3);
     }
 
@@ -6829,7 +6862,7 @@ mod tests {
 
         // Midas turns the scored Kings Gold before scoring, so the +30 Bonus
         // is overwritten. Trips: 30 base + 30 card chips = 60 chips, 3 mult.
-        assert_eq!(g.calc_score(hand), 180);
+        assert_eq!(g.calc_score(hand), 180.0);
     }
 
     #[test]
@@ -6853,7 +6886,7 @@ mod tests {
 
         // Pair base 10 chips / 2 mult. Kings 10 each, kickers 2+3+4.
         // (10 + 10 + 10 + 2 + 3 + 4) * 2 = 78.
-        assert_eq!(g.calc_score(hand), 78);
+        assert_eq!(g.calc_score(hand), 78.0);
     }
 
     #[test]
@@ -6873,7 +6906,7 @@ mod tests {
             .best_hand()
             .unwrap();
         // High Card: (5 + 11) * (1 + 4 + 4) = 144.
-        assert_eq!(g.calc_score(hand), 144);
+        assert_eq!(g.calc_score(hand), 144.0);
     }
 
     #[test]
@@ -6890,7 +6923,7 @@ mod tests {
             .best_hand()
             .unwrap();
         // High Card: (5 + 11) * 1 = 16.
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
     }
 
     #[test]
@@ -6910,7 +6943,7 @@ mod tests {
             .best_hand()
             .unwrap();
         // High Card: (5 + 11) * (1 + 4 + 4) = 144.
-        assert_eq!(g.calc_score(hand), 144);
+        assert_eq!(g.calc_score(hand), 144.0);
     }
 
     #[test]
@@ -6930,13 +6963,13 @@ mod tests {
             .best_hand()
             .unwrap();
         // Retrigger while counters remain: (5 + 11 + 11) * 1 = 27.
-        assert_eq!(g.calc_score(hand.clone()), 27);
+        assert_eq!(g.calc_score(hand.clone()), 27.0);
         assert_eq!(g.jokers[0].state().counter, 1.0);
         // The last hand still retriggers, then Seltzer destroys itself.
-        assert_eq!(g.calc_score(hand.clone()), 27);
+        assert_eq!(g.calc_score(hand.clone()), 27.0);
         assert!(g.jokers.is_empty());
         // Exhausted: (5 + 11) * 1 = 16.
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
     }
 
     #[test]
@@ -6958,7 +6991,7 @@ mod tests {
         assert!(g.matches_suit(&heart, Suit::Diamond));
         let hand = SelectHand::new(vec![heart]).best_hand().unwrap();
         // High Card: (5 + 11) * (1 + 3) = 64.
-        assert_eq!(g.calc_score(hand), 64);
+        assert_eq!(g.calc_score(hand), 64.0);
     }
 
     #[test]
@@ -6988,7 +7021,7 @@ mod tests {
         ];
         let hand = SelectHand::new(flush).best_hand_with_rules(rules).unwrap();
         assert_eq!(hand.rank, HandRank::Flush);
-        assert_eq!(g.calc_score(hand), 300);
+        assert_eq!(g.calc_score(hand), 300.0);
 
         // Gapped straight: 30 base + 2+3+5+6+7 = 23 chips, 4 mult -> 212.
         let straight = vec![
@@ -7002,7 +7035,7 @@ mod tests {
             .best_hand_with_rules(rules)
             .unwrap();
         assert_eq!(hand.rank, HandRank::Straight);
-        assert_eq!(g.calc_score(hand), 212);
+        assert_eq!(g.calc_score(hand), 212.0);
     }
 
     #[test]
@@ -7027,7 +7060,7 @@ mod tests {
         let hand = SelectHand::new(cards).best_hand().unwrap();
         // Pair base 10 + K10+K10+2+3 = 35 chips. Greedy counts all three
         // scored Diamonds: 2 + 9 = 11 mult. 35 * 11 = 385.
-        assert_eq!(g.calc_score(hand), 385);
+        assert_eq!(g.calc_score(hand), 385.0);
     }
 
     #[test]
@@ -7051,7 +7084,7 @@ mod tests {
         let hand = SelectHand::new(cards).best_hand().unwrap();
         // Pair base 10 + K10+K10+2 = 32 chips. Fibonacci sees the kicker 2:
         // 2 + 8 = 10 mult. 32 * 10 = 320.
-        assert_eq!(g.calc_score(hand), 320);
+        assert_eq!(g.calc_score(hand), 320.0);
     }
 
     #[test]
@@ -7076,7 +7109,7 @@ mod tests {
         let hand = SelectHand::new(cards).best_hand().unwrap();
         // Only the pair scores: (10 + 10 + 10) * 2 = 60. Half Joker must
         // not add its +20 because five cards were played.
-        assert_eq!(g.calc_score(hand), 60);
+        assert_eq!(g.calc_score(hand), 60.0);
     }
 
     #[test]
@@ -7097,7 +7130,7 @@ mod tests {
         let hand = SelectHand::new(with_kicker).best_hand().unwrap();
         // Pair of Twos: (10 + 2 + 2) * 2 = 28. The face kicker resets the
         // streak, so no Mult is gained.
-        assert_eq!(g.calc_score(hand), 28);
+        assert_eq!(g.calc_score(hand), 28.0);
         assert_eq!(g.consecutive_hands_without_face_card, 0);
 
         let pair = vec![
@@ -7106,7 +7139,7 @@ mod tests {
         ];
         let hand = SelectHand::new(pair).best_hand().unwrap();
         // Pair: (10 + 4) * (2 + 1) = 42.
-        assert_eq!(g.calc_score(hand), 42);
+        assert_eq!(g.calc_score(hand), 42.0);
         assert_eq!(g.consecutive_hands_without_face_card, 1);
     }
 
@@ -7142,7 +7175,7 @@ mod tests {
             .best_hand_with_rules(rules)
             .unwrap();
         assert_eq!(hand.rank, HandRank::Straight);
-        assert_eq!(g.calc_score(hand), 636);
+        assert_eq!(g.calc_score(hand), 636.0);
 
         // Four Fingers flush: (35 + 11+10+10+9) * (4 * 2) = 75 * 8 = 600.
         let flush = vec![
@@ -7153,7 +7186,7 @@ mod tests {
         ];
         let hand = SelectHand::new(flush).best_hand_with_rules(rules).unwrap();
         assert_eq!(hand.rank, HandRank::Flush);
-        assert_eq!(g.calc_score(hand), 600);
+        assert_eq!(g.calc_score(hand), 600.0);
     }
 
     #[test]
@@ -7179,7 +7212,7 @@ mod tests {
         // All three cards score under Splash, so the Queen kicker becomes
         // Gold before scoring. Pair: 10 + 10+10+10 = 40 chips, 2 mult = 80.
         // Gold cards pay $3 at end of round, not per hand, so money is 0.
-        assert_eq!(g.calc_score(hand), 80);
+        assert_eq!(g.calc_score(hand), 80.0);
         // The Queen kicker was not part of the made hand, but it did score.
         assert_eq!(g.available.cards()[2].enhancement, Some(Enhancement::Gold));
     }
@@ -7204,10 +7237,10 @@ mod tests {
             .best_hand()
             .unwrap();
         // Three triggers (Seltzer + copied Seltzer): (5 + 11*3) * 1 = 38.
-        assert_eq!(g.calc_score(hand.clone()), 38);
+        assert_eq!(g.calc_score(hand.clone()), 38.0);
         // The copied retrigger must not decrement the counter twice.
         assert_eq!(g.jokers[1].state().counter, 9.0);
-        assert_eq!(g.calc_score(hand), 38);
+        assert_eq!(g.calc_score(hand), 38.0);
         assert_eq!(g.jokers[1].state().counter, 8.0);
     }
 
@@ -7222,14 +7255,14 @@ mod tests {
             .register_jokers(g.jokers.clone(), &g.clone());
 
         // 5 slots, 1 Stencil -> 4 empty + its own slot = X5. (5 + 11) * 5 = 80.
-        assert_eq!(g.calc_score(hand), 80);
+        assert_eq!(g.calc_score(hand), 80.0);
     }
 
     #[test]
     fn test_empty_hand_and_deck_loses_blind() {
         let mut g = Game {
             stage: Stage::Blind(Blind::Small),
-            required_score_override: Some(300),
+            required_score_override: Some(300.0),
             ..Default::default()
         };
         g.available = Available::default();
@@ -7244,7 +7277,7 @@ mod tests {
     fn test_playing_last_card_with_empty_deck_loses_blind() {
         let mut g = Game {
             stage: Stage::Blind(Blind::Small),
-            required_score_override: Some(9999),
+            required_score_override: Some(9999.0),
             ..Default::default()
         };
         g.deck = Deck::new();
@@ -7265,7 +7298,7 @@ mod tests {
         let mut ace = Card::new(Value::Ace, Suit::Spade);
         ace.seal = Some(Seal::Gold);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
         assert_eq!(g.money, 3);
     }
 
@@ -7277,7 +7310,7 @@ mod tests {
         let mut ace = Card::new(Value::Ace, Suit::Spade);
         ace.seal = Some(Seal::Red);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 27);
+        assert_eq!(g.calc_score(hand), 27.0);
     }
 
     #[test]
@@ -7310,7 +7343,7 @@ mod tests {
         steel_red_king.seal = Some(Seal::Red);
         g.available.extend(vec![steel_red_king]);
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 135);
+        assert_eq!(g.calc_score(hand), 135.0);
     }
 
     #[test]
@@ -7323,7 +7356,7 @@ mod tests {
         stone.enhancement = Some(Enhancement::Stone);
         stone.seal = Some(Seal::Red);
         let hand = SelectHand::new(vec![ace, stone]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 116);
+        assert_eq!(g.calc_score(hand), 116.0);
     }
 
     #[test]
@@ -7339,7 +7372,7 @@ mod tests {
         let mut stone = Card::new(Value::Two, Suit::Diamond);
         stone.enhancement = Some(Enhancement::Stone);
         let hand = SelectHand::new(vec![ace, stone]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 88);
+        assert_eq!(g.calc_score(hand), 88.0);
     }
 
     #[test]
@@ -7356,7 +7389,7 @@ mod tests {
         stone.enhancement = Some(Enhancement::Stone);
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![stone, ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 166);
+        assert_eq!(g.calc_score(hand), 166.0);
     }
 
     #[test]
@@ -7369,7 +7402,7 @@ mod tests {
         g.plays = 1;
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 16);
+        assert_eq!(g.calc_score(hand), 16.0);
     }
 
     #[test]
@@ -7384,7 +7417,7 @@ mod tests {
         g.plays = 0;
         let ace = Card::new(Value::Ace, Suit::Heart);
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 27);
+        assert_eq!(g.calc_score(hand), 27.0);
     }
 
     #[test]
@@ -7409,7 +7442,7 @@ mod tests {
         let hand = SelectHand::new(cards).best_hand().unwrap();
         // Each Three retriggers once more: +3 chips * 2 cards = +6 chips,
         // scaled by TwoPair's X2 mult -> +12 final score.
-        assert_eq!(g.calc_score(hand), base + 12);
+        assert_eq!(g.calc_score(hand), base + 12.0);
     }
 
     #[test]
@@ -7435,7 +7468,7 @@ mod tests {
         let hand = SelectHand::new(cards).best_hand().unwrap();
         // Each Jack retriggers once more: +10 chips * 2 cards = +20 chips,
         // scaled by TwoPair's X2 mult -> +40 final score.
-        assert_eq!(g.calc_score(hand), base + 40);
+        assert_eq!(g.calc_score(hand), base + 40.0);
     }
 
     #[test]
@@ -7453,7 +7486,7 @@ mod tests {
         steel_king.enhancement = Some(Enhancement::Steel);
         g.available.extend(vec![steel_king]);
         let hand = SelectHand::new(vec![king1, king2]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 135);
+        assert_eq!(g.calc_score(hand), 135.0);
     }
 
     #[test]
@@ -7536,7 +7569,7 @@ mod tests {
         let mut ace = Card::new(Value::Ace, Suit::Heart);
         ace.edition = Edition::Foil;
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 66);
+        assert_eq!(g.calc_score(hand), 66.0);
     }
 
     #[test]
@@ -7546,7 +7579,7 @@ mod tests {
         let mut ace = Card::new(Value::Ace, Suit::Heart);
         ace.edition = Edition::Holographic;
         let hand = SelectHand::new(vec![ace]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 176);
+        assert_eq!(g.calc_score(hand), 176.0);
     }
 
     #[test]
@@ -7560,7 +7593,7 @@ mod tests {
         let mut poly_king = Card::new(Value::King, Suit::Diamond);
         poly_king.edition = Edition::Polychrome;
         let hand = SelectHand::new(vec![king, poly_king]).best_hand().unwrap();
-        assert_eq!(g.calc_score(hand), 90);
+        assert_eq!(g.calc_score(hand), 90.0);
     }
 
     #[test]
@@ -7584,7 +7617,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
         // Foil fires before TheJoker: chips += 50, then +4 mult
         // (5+11+50) * (1+4) = 66 * 5 = 330
-        assert_eq!(g.calc_score(hand), 330);
+        assert_eq!(g.calc_score(hand), 330.0);
     }
 
     #[test]
@@ -7607,7 +7640,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
         // Holo fires before TheJoker: mult += 10, then +4 mult
         // (5+11) * (1+10+4) = 16 * 15 = 240
-        assert_eq!(g.calc_score(hand), 240);
+        assert_eq!(g.calc_score(hand), 240.0);
     }
 
     #[test]
@@ -7630,7 +7663,7 @@ mod tests {
         g.stage = Stage::Blind(Blind::Small);
         // TheJoker fires (+4 mult), then Polychrome x1.5: (1+4)*1.5 = 7.5
         // (5+11) * 7.5 = 120
-        assert_eq!(g.calc_score(hand), 120);
+        assert_eq!(g.calc_score(hand), 120.0);
     }
 
     #[test]
@@ -8152,7 +8185,7 @@ mod tests {
             ..Default::default()
         };
         let ante_before = g.ante_current;
-        g.handle_score(1_000_000).expect("handle score");
+        g.handle_score(1_000_000.0).expect("handle score");
         assert_ne!(g.ante_current, ante_before);
         assert!(Tag::iter().any(|t| t == g.small_blind_tag));
         assert!(Tag::iter().any(|t| t == g.big_blind_tag));
@@ -8172,7 +8205,7 @@ mod tests {
             blind: Some(Blind::Boss),
             ..Default::default()
         };
-        g.handle_score(1_000_000).expect("handle score");
+        g.handle_score(1_000_000.0).expect("handle score");
         let boss = g
             .current_boss
             .expect("current_boss redrawn after ante advance");
@@ -8690,16 +8723,16 @@ mod tests {
         let hand = SelectHand::new(cards).best_hand().unwrap();
 
         let mut g = Game::default();
-        assert_eq!(g.calc_score(hand.clone()), 60);
+        assert_eq!(g.calc_score(hand.clone()), 60.0);
 
         // Mercury is OnePair's planet, so Observatory applies: mult 2 -> 3.
         g.consumables.push(Consumable::Planet(Planets::Mercury));
         g.vouchers.redeem(Voucher::Observatory);
-        assert_eq!(g.calc_score(hand.clone()), 90);
+        assert_eq!(g.calc_score(hand.clone()), 90.0);
 
         // A planet for a different hand does nothing.
         g.consumables = vec![Consumable::Planet(Planets::Jupiter)];
-        assert_eq!(g.calc_score(hand), 60);
+        assert_eq!(g.calc_score(hand), 60.0);
     }
 
     #[test]
@@ -9167,8 +9200,8 @@ mod tests {
         assert!((evaluation.score - 80.0).abs() < 1e-9);
         // 1 in 15 chance of $20.
         assert!((evaluation.money_delta - 20.0 / 15.0).abs() < 1e-9);
-        assert_eq!(evaluation.min_score, 16);
-        assert_eq!(evaluation.max_score, 16 * 21);
+        assert_eq!(evaluation.min_score, 16.0);
+        assert_eq!(evaluation.max_score, 16.0 * 21.0);
     }
 
     #[test]
@@ -9186,10 +9219,10 @@ mod tests {
         assert_eq!(evaluation.triggers, 3);
         assert!(evaluation.exact);
         // High card 16 chips, 1 Mult, plus Lucky's +20 and Misprint's 0..23.
-        assert_eq!(evaluation.min_score, 16);
-        assert!(evaluation.max_score >= 16 * (1 + 20 + 23));
-        assert!(evaluation.score > evaluation.min_score as f64);
-        assert!(evaluation.score < evaluation.max_score as f64);
+        assert_eq!(evaluation.min_score, 16.0);
+        assert!(evaluation.max_score >= 16.0 * (1.0 + 20.0 + 23.0));
+        assert!(evaluation.score > evaluation.min_score);
+        assert!(evaluation.score < evaluation.max_score);
     }
 
     #[test]
@@ -9340,7 +9373,7 @@ mod tests {
         debuffed.set_debuffed_jokers([game.jokers[0].instance_id()].into_iter().collect());
         let score = debuffed.calc_score_pure(&[king]).expect("legal play");
 
-        assert_eq!(score.score, (15 * (1 + sell)) as f64);
+        assert_eq!(score.score, 15.0 * (1.0 + sell as f64));
     }
 
     #[test]
@@ -9411,7 +9444,7 @@ mod tests {
                 Jokers::Juggler(Juggler::default()),
             ],
         );
-        game.required_score_override = Some(100_000);
+        game.required_score_override = Some(100_000.0);
         game.plays = 3;
         game.available = Available::from_cards(vec![(king, true)]);
         game.hands_played_this_round = 0;
@@ -9652,7 +9685,7 @@ mod tests {
                     .collect(),
             );
             scoring.plays = game.plays.saturating_sub(1);
-            scoring.calc_score(made) as f64
+            scoring.calc_score(made)
         };
 
         game.set_debuffed_jokers([greedy_id].into_iter().collect());
@@ -9668,5 +9701,131 @@ mod tests {
         assert_eq!(pure_after, calc_after);
         // Greedy enabled, Scary Face disabled: 15 chips * (1 + 3) mult.
         assert_eq!(pure_after, 60.0);
+    }
+
+    #[test]
+    fn test_high_ante_targets_are_finite_and_monotonic() {
+        // Client `get_blind_amount` targets (truncated to two significant
+        // digits) for the White stake. `Small` uses the base directly;
+        // `Big` is x1.5 and a default boss is x2.
+        let cases = [
+            (15u32, 7.7e16f64, 1.155e17f64, 1.54e17f64),
+            (20, 4.3e43, 6.45e43, 8.6e43),
+            (30, 2.1e149, 3.15e149, 4.2e149),
+            (38, 4.5e288, 6.75e288, 9.0e288),
+        ];
+
+        let assert_close = |ante: u32, blind: &str, actual: f64, expected: f64| {
+            assert!(actual.is_finite(), "ante {ante} {blind} must be finite");
+            assert_ne!(
+                actual,
+                usize::MAX as f64,
+                "ante {ante} {blind} must not saturate to usize::MAX"
+            );
+            let relative = (actual / expected - 1.0).abs();
+            assert!(
+                relative < 1e-6,
+                "ante {ante} {blind}: {actual:e} not within tolerance of {expected:e}"
+            );
+        };
+
+        let mut previous_boss = 0.0;
+        for (ante, small, big, boss) in cases {
+            let game = Game {
+                ante_current: Ante::new(ante),
+                ..Default::default()
+            };
+            let mut small_game = game.clone();
+            small_game.blind = Some(Blind::Small);
+            let mut big_game = game.clone();
+            big_game.blind = Some(Blind::Big);
+            let mut boss_game = game;
+            boss_game.blind = Some(Blind::Boss);
+
+            let small_score = small_game.required_score();
+            let big_score = big_game.required_score();
+            let boss_score = boss_game.required_score();
+            assert_close(ante, "small", small_score, small);
+            assert_close(ante, "big", big_score, big);
+            assert_close(ante, "boss", boss_score, boss);
+
+            // From ante 20 the target no longer fits in a 64-bit `usize`.
+            if ante >= 20 {
+                assert!(
+                    boss_score > usize::MAX as f64,
+                    "ante {ante} boss target must exceed usize"
+                );
+            }
+            assert!(
+                boss_score > previous_boss,
+                "boss target must increase from {previous_boss:e} to {boss_score:e}"
+            );
+            previous_boss = boss_score;
+        }
+
+        // Ante 39 is past the finite range of `f64`: infinity, not a
+        // saturated integer.
+        let overflow = Game {
+            ante_current: Ante::new(39),
+            blind: Some(Blind::Boss),
+            ..Default::default()
+        };
+        assert_eq!(overflow.required_score(), f64::INFINITY);
+    }
+
+    #[test]
+    fn test_hand_score_survives_huge_chips_and_mult() {
+        // 1e200 * 1e100 = 1e300, finite in f64 but far past any integer.
+        let mut game = Game::default();
+        game.chips = 1e200;
+        game.mult = 1e100;
+        let hand = SelectHand::new(vec![Card::new(Value::Two, Suit::Spade)])
+            .best_hand()
+            .unwrap();
+        let score = game.calc_score(hand);
+        assert!(!score.is_nan());
+        assert!(score.is_finite());
+        assert!(score > usize::MAX as f64);
+        assert!(score >= 1e299);
+
+        // Overflowing the product yields infinity, never NaN.
+        assert_eq!(hand_score(f64::MAX, 2.0), f64::INFINITY);
+        // A zero operand wins over infinity instead of producing NaN.
+        assert_eq!(hand_score(0.0, f64::INFINITY), 0.0);
+        assert_eq!(hand_score(f64::INFINITY, 0.0), 0.0);
+        assert_eq!(hand_score(f64::INFINITY, f64::INFINITY), f64::INFINITY);
+
+        // A negative/NaN mult value can never poison the pass through the setter.
+        game.set_mult_value(-5.0);
+        assert_eq!(game.mult_value(), 0.0);
+        game.set_mult_value(f64::NAN);
+        assert_eq!(game.mult_value(), 0.0);
+    }
+
+    #[test]
+    fn test_high_ante_scoring_stays_finite() {
+        // Play at an endless ante with a deliberately huge starting score
+        // pool: the per-hand result must be finite and monotone in the
+        // hand level, with no usize cast in the path.
+        let mut game = Game::default();
+        game.ante_current = Ante::new(30);
+        game.chips = 1e100;
+        game.mult = 1e40;
+        let hand = SelectHand::new(vec![Card::new(Value::Ace, Suit::Heart)])
+            .best_hand()
+            .unwrap();
+        let score = game.calc_score(hand);
+        assert!(score.is_finite(), "endless scoring must stay finite");
+        assert!(!score.is_nan());
+        assert!(score > 1e139);
+
+        let target = Game {
+            ante_current: Ante::new(30),
+            blind: Some(Blind::Boss),
+            ..Default::default()
+        }
+        .required_score();
+        assert!(target.is_finite());
+        assert!(score < target, "1e140 is below the ante-30 boss target");
     }
 }

@@ -671,7 +671,7 @@ mod tests {
         let hand = crate::hand::SelectHand::new(vec![ace]).best_hand().unwrap();
         // Both copies gain +1 before scoring and both add +6:
         // (5 + 11) * (1 + 6 + 6) = 208.
-        assert_eq!(g.calc_score(hand), 208);
+        assert_eq!(g.calc_score(hand), 208.0);
         assert!(g.jokers.iter().all(|j| j.state().counter == 6.0));
     }
 

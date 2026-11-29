@@ -58,7 +58,7 @@ fn main() {
     }
     println!();
 
-    let final_chips = trace.0.last().map(|s| s.chips_after).unwrap_or(0);
+    let final_chips = trace.0.last().map(|s| s.chips_after).unwrap_or(0.0);
     let final_mult = trace.0.last().map(|s| s.mult_value_after()).unwrap_or(0.0);
     println!("{final_chips} x {final_mult} = {score}");
 }

@@ -37,17 +37,24 @@ impl Ante {
 
     /// Base chip requirement for the ante. Antes above 8 use Balatro's
     /// endless scaling formula (`get_blind_amount` on the White stake).
-    pub fn base(self) -> usize {
+    ///
+    /// Returns `f64` because endless scaling outgrows integer scoring
+    /// fast: ante 15 is already ~7.7e16 (past `u32`) and ante 20 is ~4.3e43
+    /// (past 64-bit `usize`). Ante 38 is the last finite ante (≈4.5e288);
+    /// from ante 39 the formula overflows the range of `f64` and this
+    /// returns [`f64::INFINITY`], which callers propagate rather than
+    /// saturating to an integer.
+    pub fn base(self) -> f64 {
         match self.0 {
-            0 => 100,
-            1 => 300,
-            2 => 800,
-            3 => 2_000,
-            4 => 5_000,
-            5 => 11_000,
-            6 => 20_000,
-            7 => 35_000,
-            8 => 50_000,
+            0 => 100.0,
+            1 => 300.0,
+            2 => 800.0,
+            3 => 2_000.0,
+            4 => 5_000.0,
+            5 => 11_000.0,
+            6 => 20_000.0,
+            7 => 35_000.0,
+            8 => 50_000.0,
             ante => endless_base(ante),
         }
     }
@@ -100,18 +107,23 @@ impl Ante {
 /// Port of `get_blind_amount` for antes above 8 with the standard White
 /// stake scaling (`k = 0.75`, base 50,000). Values are truncated to the
 /// leading significant digits exactly like the client.
-fn endless_base(ante: u32) -> usize {
+///
+/// The whole computation stays in `f64`. Casting through `usize` would
+/// truncate/round once the target exceeds `usize::MAX` (ante 20 and
+/// beyond), and would lose precision well before that. When the formula
+/// overflows `f64` (ante 39 and beyond) this returns [`f64::INFINITY`] so
+/// the loss of range is explicit instead of silently saturating.
+fn endless_base(ante: u32) -> f64 {
     let k = 0.75f64;
     let base = 50_000f64;
     let c = (ante - 8) as f64;
     let d = 1.0 + 0.2 * c;
     let amount = (base * (1.6 + (k * c).powf(d)).powf(c)).floor();
     if !amount.is_finite() {
-        return usize::MAX;
+        return f64::INFINITY;
     }
     let magnitude = 10f64.powi(amount.log10().floor() as i32 - 1);
-    let amount = amount - amount % magnitude;
-    amount as usize
+    amount - amount % magnitude
 }
 
 impl fmt::Debug for Ante {
@@ -210,17 +222,68 @@ mod tests {
 
     #[test]
     fn test_ante_base() {
-        assert_eq!(Ante::Zero.base(), 100);
-        assert_eq!(Ante::Eight.base(), 50000);
+        assert_eq!(Ante::Zero.base(), 100.0);
+        assert_eq!(Ante::Eight.base(), 50_000.0);
     }
 
     #[test]
     fn test_endless_ante_base() {
-        assert_eq!(Ante::new(9).base(), 110_000);
-        assert_eq!(Ante::new(10).base(), 560_000);
-        assert_eq!(Ante::new(11).base(), 7_200_000);
-        assert_eq!(Ante::new(12).base(), 300_000_000);
-        assert_eq!(Ante::new(13).base(), 47_000_000_000);
+        assert_eq!(Ante::new(9).base(), 110_000.0);
+        assert_eq!(Ante::new(10).base(), 560_000.0);
+        assert_eq!(Ante::new(11).base(), 7_200_000.0);
+        assert_eq!(Ante::new(12).base(), 300_000_000.0);
+        assert_eq!(Ante::new(13).base(), 47_000_000_000.0);
+    }
+
+    #[test]
+    fn test_endless_ante_base_does_not_saturate_usize() {
+        // These all exceed `u32::MAX`; 20 and above also exceed 64-bit
+        // `usize`, demonstrating the old integer return could not
+        // represent them.
+        for (ante, expected) in [
+            (15u32, 7.7e16f64),
+            (20, 4.3e43),
+            (30, 2.1e149),
+            (38, 4.5e288),
+        ] {
+            let value = Ante::new(ante).base();
+            assert!(value.is_finite(), "ante {ante} should be finite");
+            assert!(
+                value > 1e15,
+                "ante {ante} must exceed integer-scale scoring"
+            );
+            let relative = (value / expected - 1.0).abs();
+            assert!(
+                relative < 1e-6,
+                "ante {ante}: {value:e} not within tolerance of {expected:e}"
+            );
+        }
+        // From ante 20 the target no longer fits in a 64-bit `usize` at all;
+        // this is the exact saturation the old `usize` return hit.
+        assert!(Ante::new(20).base() > usize::MAX as f64);
+        assert!(Ante::new(38).base() > usize::MAX as f64);
+    }
+
+    #[test]
+    fn test_endless_ante_base_is_monotonic() {
+        let mut previous = 0.0;
+        for ante in 0..=38 {
+            let value = Ante::new(ante).base();
+            assert!(value.is_finite(), "ante {ante} should be finite");
+            assert!(
+                value > previous,
+                "ante {ante} ({value:e}) should exceed {previous:e}"
+            );
+            previous = value;
+        }
+    }
+
+    #[test]
+    fn test_endless_ante_base_overflow_is_infinity() {
+        // From ante 39 the formula exceeds `f64::MAX`. The documented
+        // behavior is explicit infinity, never a saturated integer.
+        assert_eq!(Ante::new(39).base(), f64::INFINITY);
+        assert_eq!(Ante::new(100).base(), f64::INFINITY);
     }
 
     #[test]

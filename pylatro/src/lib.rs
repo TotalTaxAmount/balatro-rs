@@ -171,11 +171,11 @@ impl GameState {
     }
 
     #[getter]
-    fn score(&self) -> usize {
+    fn score(&self) -> f64 {
         self.game.score
     }
     #[getter]
-    fn required_score(&self) -> usize {
+    fn required_score(&self) -> f64 {
         self.game.required_score()
     }
     #[getter]

@@ -48,10 +48,10 @@ pub enum ReplaySource {
     Model,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReplayOutcome {
     pub result: ReplayResult,
-    pub score: usize,
+    pub score: f64,
     pub steps: usize,
 }
 

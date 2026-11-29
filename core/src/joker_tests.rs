@@ -20,7 +20,7 @@ fn register(g: &mut Game) {
     g.register_jokers();
 }
 
-fn score(g: &mut Game, cards: Vec<Card>) -> usize {
+fn score(g: &mut Game, cards: Vec<Card>) -> f64 {
     let hand = SelectHand::new(cards).best_hand().unwrap();
     g.calc_score(hand)
 }
@@ -68,7 +68,7 @@ fn stuntman_adds_chips_and_costs_hand_size() {
     register(&mut g);
     assert_eq!(g.hand_size(), g.config.available - 2);
     let ace = card(Value::Ace, Suit::Heart);
-    assert_eq!(score(&mut g, vec![ace]), 5 + 11 + 250);
+    assert_eq!(score(&mut g, vec![ace]), 5.0 + 11.0 + 250.0);
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn seltzer_is_destroyed_after_its_last_hand() {
     g.joker_state_mut(1).unwrap().counter = 1.0;
     let ace = card(Value::Ace, Suit::Heart);
     // One last retrigger: (5 + 11 * 2) * 1 = 27.
-    assert_eq!(score(&mut g, vec![ace]), 27);
+    assert_eq!(score(&mut g, vec![ace]), 27.0);
     assert!(g.jokers.is_empty());
 }
 
@@ -145,7 +145,7 @@ fn blackboard_needs_all_held_cards_black() {
     let hand = SelectHand::new(vec![card(Value::Queen, Suit::Club)])
         .best_hand()
         .unwrap();
-    assert_eq!(g.calc_score(hand), 15);
+    assert_eq!(g.calc_score(hand), 15.0);
 
     // Only black cards held -> X3.
     let mut g = Game::default();
@@ -155,7 +155,7 @@ fn blackboard_needs_all_held_cards_black() {
     let hand = SelectHand::new(vec![card(Value::Queen, Suit::Club)])
         .best_hand()
         .unwrap();
-    assert_eq!(g.calc_score(hand), 15 * 3);
+    assert_eq!(g.calc_score(hand), 15.0 * 3.0);
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn flower_pot_needs_all_four_suits() {
         card(Value::Ten, Suit::Heart),
     ];
     // Straight: (30 + 51) * (4 * 3) = 81 * 12 = 972.
-    assert_eq!(score(&mut g, cards), 972);
+    assert_eq!(score(&mut g, cards), 972.0);
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn seeing_double_needs_a_club_and_another_suit() {
     register(&mut g);
     let mixed = vec![card(Value::Ace, Suit::Heart), card(Value::Ace, Suit::Club)];
     // Pair: (10 + 11 + 11) * (2 * 2) = 128.
-    assert_eq!(score(&mut g, mixed), 128);
+    assert_eq!(score(&mut g, mixed), 128.0);
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn triboulet_doubles_per_king_or_queen() {
     ];
     // High card only scores one King: (5 + 10) * (1 * 2) = 30. The made hand
     // is a pair of Kings, actually: (10 + 10 + 10) * (2 * 2 * 2) = 240.
-    assert_eq!(score(&mut g, cards), 240);
+    assert_eq!(score(&mut g, cards), 240.0);
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn bootstraps_scales_with_money() {
     g.money = 23;
     let ace = card(Value::Ace, Suit::Heart);
     // (5 + 11) * (1 + 8) = 144.
-    assert_eq!(score(&mut g, vec![ace]), 144);
+    assert_eq!(score(&mut g, vec![ace]), 144.0);
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn swashbuckler_sums_other_joker_sell_values() {
     let ace = card(Value::Ace, Suit::Heart);
     // The Joker sells for 1 and adds +4 Mult; Swashbuckler adds +1:
     // (5 + 11) * (1 + 4 + 1) = 96.
-    assert_eq!(score(&mut g, vec![ace]), 96);
+    assert_eq!(score(&mut g, vec![ace]), 96.0);
 }
 
 #[test]
@@ -233,8 +233,8 @@ fn misprint_reports_ev_and_range() {
     let evaluation = g.calc_score_pure(&[ace]).expect("legal play");
     // (5 + 11) * (1 + 0..23): EV 200, min 16, max 384.
     assert!((evaluation.score - 200.0).abs() < 1e-9);
-    assert_eq!(evaluation.min_score, 16);
-    assert_eq!(evaluation.max_score, 384);
+    assert_eq!(evaluation.min_score, 16.0);
+    assert_eq!(evaluation.max_score, 384.0);
     assert_eq!(evaluation.triggers, 1);
 }
 
@@ -246,7 +246,7 @@ fn throwback_scales_with_skips() {
     g.skips = 4;
     let ace = card(Value::Ace, Suit::Heart);
     // (5 + 11) * 2 = 32.
-    assert_eq!(score(&mut g, vec![ace]), 32);
+    assert_eq!(score(&mut g, vec![ace]), 32.0);
 }
 
 // --- Scaling and selector jokers ---------------------------------------
@@ -265,7 +265,7 @@ fn runner_gains_and_applies_same_hand() {
         card(Value::Ten, Suit::Heart),
     ];
     // Straight: (30 + 51 + 15) * 4 = 384.
-    assert_eq!(score(&mut g, cards), 384);
+    assert_eq!(score(&mut g, cards), 384.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 15.0);
 }
 
@@ -277,7 +277,7 @@ fn ice_cream_uses_current_then_melts() {
     g.joker_state_mut(1).unwrap().counter = 100.0;
     g.joker_state_mut(1).unwrap().aux = 5.0;
     let ace = card(Value::Ace, Suit::Heart);
-    assert_eq!(score(&mut g, vec![ace]), 5 + 11 + 100);
+    assert_eq!(score(&mut g, vec![ace]), 5.0 + 11.0 + 100.0);
     // The current hand uses the old chips; the melt happens after the hand.
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 100.0);
     g.emit(GameEvent::HandPlayed {
@@ -302,7 +302,7 @@ fn square_gains_on_exactly_four_cards() {
         card(Value::Jack, Suit::Spade),
     ];
     // High Card Ace: 5 + 11 + 4 = 20; kickers do not score.
-    assert_eq!(score(&mut g, cards), 20);
+    assert_eq!(score(&mut g, cards), 20.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 4.0);
 }
 
@@ -314,7 +314,7 @@ fn popcorn_decays_at_round_end() {
     g.joker_state_mut(1).unwrap().counter = 20.0;
     g.joker_state_mut(1).unwrap().aux = 4.0;
     let ace = card(Value::Ace, Suit::Heart);
-    assert_eq!(score(&mut g, vec![ace]), (5 + 11) * 21);
+    assert_eq!(score(&mut g, vec![ace]), (5.0 + 11.0) * 21.0);
     g.emit(GameEvent::RoundEnd);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 16.0);
 }
@@ -328,7 +328,7 @@ fn flash_gains_per_reroll() {
     g.emit(GameEvent::Reroll);
     g.emit(GameEvent::Reroll);
     let ace = card(Value::Ace, Suit::Heart);
-    assert_eq!(score(&mut g, vec![ace]), (5 + 11) * 5);
+    assert_eq!(score(&mut g, vec![ace]), (5.0 + 11.0) * 5.0);
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn red_card_gains_per_skipped_pack() {
     g.joker_state_mut(1).unwrap().aux = 3.0;
     g.emit(GameEvent::PackSkipped);
     let ace = card(Value::Ace, Suit::Heart);
-    assert_eq!(score(&mut g, vec![ace]), (5 + 11) * 4);
+    assert_eq!(score(&mut g, vec![ace]), (5.0 + 11.0) * 4.0);
 }
 
 #[test]
@@ -352,7 +352,7 @@ fn fortune_teller_gains_per_tarot() {
         crate::consumable::Consumable::Tarot(crate::tarot::Tarot::Fool),
     ));
     let ace = card(Value::Ace, Suit::Heart);
-    assert_eq!(score(&mut g, vec![ace]), (5 + 11) * 2);
+    assert_eq!(score(&mut g, vec![ace]), (5.0 + 11.0) * 2.0);
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn constellation_gains_per_planet() {
     ));
     let ace = card(Value::Ace, Suit::Heart);
     // (5 + 11) * 1.1 = 17.6 -> floor 17.
-    assert_eq!(score(&mut g, vec![ace]), 17);
+    assert_eq!(score(&mut g, vec![ace]), 17.0);
 }
 
 #[test]
@@ -380,7 +380,7 @@ fn hologram_gains_per_card_added() {
     g.add_card_to_deck(card(Value::Two, Suit::Spade));
     let ace = card(Value::Ace, Suit::Heart);
     // (5 + 11) * 1.25 = 20.
-    assert_eq!(score(&mut g, vec![ace]), 20);
+    assert_eq!(score(&mut g, vec![ace]), 20.0);
 }
 
 #[test]
@@ -394,7 +394,7 @@ fn vampire_gains_and_strips_enhancement_after_scoring() {
     ace.enhancement = Some(Enhancement::Bonus);
     g.available = crate::available::Available::from_cards(vec![(ace, false)]);
     // Enhancement is stripped before scoring: (5 + 11) * 1.1 = 17.6 -> 17.
-    assert_eq!(score(&mut g, vec![ace]), 17);
+    assert_eq!(score(&mut g, vec![ace]), 17.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 1.1);
     assert_eq!(g.available.cards()[0].enhancement, None);
 }
@@ -412,7 +412,7 @@ fn glass_joker_gains_on_glass_destruction() {
     g.destroy_card(glass.id);
     let ace = card(Value::Ace, Suit::Heart);
     // (5 + 11) * 1.75 = 28.
-    assert_eq!(score(&mut g, vec![ace]), 28);
+    assert_eq!(score(&mut g, vec![ace]), 28.0);
 }
 
 #[test]
@@ -426,7 +426,7 @@ fn wee_joker_gains_on_every_retrigger() {
 
     // High card: 5 base chips + three scored 2s (6 rank chips) + Wee's
     // 24 chips (8 gained on each of Hanging Chad's three triggers).
-    assert_eq!(score(&mut g, vec![two]), 35);
+    assert_eq!(score(&mut g, vec![two]), 35.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 24.0);
 }
 
@@ -440,8 +440,8 @@ fn raised_fist_uses_the_lowest_held_card_once() {
     g.available = crate::available::Available::from_cards(vec![(king, false), (two, false)]);
 
     // Held 2 is the lowest: (5 + 10) * (1 + 4) = 75, whichever card is played.
-    assert_eq!(score(&mut g, vec![king]), 75);
-    assert_eq!(score(&mut g, vec![two]), 35);
+    assert_eq!(score(&mut g, vec![king]), 75.0);
+    assert_eq!(score(&mut g, vec![two]), 35.0);
 }
 
 #[test]
@@ -461,7 +461,7 @@ fn raised_fist_ignores_stone_cards_and_uses_the_last_tie() {
     ]);
 
     // Stone is skipped, held King is the lowest: (5 + 11) * (1 + 20) = 336.
-    assert_eq!(score(&mut g, vec![card(Value::Ace, Suit::Diamond)]), 336);
+    assert_eq!(score(&mut g, vec![card(Value::Ace, Suit::Diamond)]), 336.0);
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn raised_fist_is_blocked_by_a_debuffed_lowest_card() {
     g.available = crate::available::Available::from_cards(vec![(two, false), (king, false)]);
 
     // The debuffed 2 is still the lowest, so the trigger adds no Mult.
-    assert_eq!(score(&mut g, vec![king]), 15);
+    assert_eq!(score(&mut g, vec![king]), 15.0);
 }
 
 #[test]
@@ -488,7 +488,7 @@ fn two_joker_stencils_count_themselves_in_the_multiplier() {
     g.available = crate::available::Available::from_cards(vec![(ace, false)]);
 
     // Five slots, two Stencils: each is X5, so X25. High card Ace = 16 * 25.
-    assert_eq!(score(&mut g, vec![ace]), 400);
+    assert_eq!(score(&mut g, vec![ace]), 400.0);
 }
 
 #[test]
@@ -504,7 +504,7 @@ fn joker_stencil_does_nothing_when_every_slot_is_full() {
     g.available = crate::available::Available::from_cards(vec![(ace, false)]);
 
     // Five jokers in five slots: the client's empty-slot gate is false.
-    assert_eq!(score(&mut g, vec![ace]), 16);
+    assert_eq!(score(&mut g, vec![ace]), 16.0);
 }
 
 #[test]
@@ -579,7 +579,7 @@ fn baseball_multiplies_per_uncommon_at_that_jokers_position() {
     // at Sock (the only Uncommon: Golden Ticket is Common). Baseball's
     // Holographic +10 resolves at its own position -> X16. Chips are
     // 5 base + 10 + 10 = 25.
-    assert_eq!(score(&mut g, vec![queen]), 400);
+    assert_eq!(score(&mut g, vec![queen]), 400.0);
 }
 
 #[test]
@@ -591,7 +591,7 @@ fn xmult_jokers_do_not_apply_below_x2() {
         g.joker_state_mut(1).unwrap().counter = counter;
         let ace = card(Value::Ace, Suit::Heart);
         g.available = crate::available::Available::from_cards(vec![(ace, false)]);
-        assert_eq!(score(&mut g, vec![ace]), 16, "counter {counter}");
+        assert_eq!(score(&mut g, vec![ace]), 16.0, "counter {counter}");
     }
 
     let mut g = Game::default();
@@ -600,7 +600,7 @@ fn xmult_jokers_do_not_apply_below_x2() {
     g.joker_state_mut(1).unwrap().counter = 2.0;
     let ace = card(Value::Ace, Suit::Heart);
     g.available = crate::available::Available::from_cards(vec![(ace, false)]);
-    assert_eq!(score(&mut g, vec![ace]), 32);
+    assert_eq!(score(&mut g, vec![ace]), 32.0);
 }
 
 #[test]
@@ -615,7 +615,7 @@ fn canio_gains_on_face_destruction() {
     g.destroy_card(king.id);
     let ace = card(Value::Ace, Suit::Heart);
     // (5 + 11) * 2 = 32.
-    assert_eq!(score(&mut g, vec![ace]), 32);
+    assert_eq!(score(&mut g, vec![ace]), 32.0);
 }
 
 #[test]
@@ -628,7 +628,7 @@ fn lucky_cat_gains_on_lucky_trigger() {
     g.emit(GameEvent::LuckyTriggered);
     let ace = card(Value::Ace, Suit::Heart);
     // (5 + 11) * 1.25 = 20.
-    assert_eq!(score(&mut g, vec![ace]), 20);
+    assert_eq!(score(&mut g, vec![ace]), 20.0);
 }
 
 #[test]
@@ -645,7 +645,7 @@ fn ramen_loses_mult_per_discarded_card() {
         first: true,
     });
     assert!((g.joker_state_mut(1).unwrap().counter - 1.95).abs() < 1e-4);
-    assert_eq!(score(&mut g, vec![ace]), 31);
+    assert_eq!(score(&mut g, vec![ace]), 31.0);
 }
 
 #[test]
@@ -658,7 +658,7 @@ fn campfire_gains_per_sale_and_resets_on_boss() {
     g.emit(GameEvent::JokerSold(Jokers::TheJoker(TheJoker::default())));
     let ace = card(Value::Ace, Suit::Heart);
     // (5 + 11) * 1.25 = 20.
-    assert_eq!(score(&mut g, vec![ace]), 20);
+    assert_eq!(score(&mut g, vec![ace]), 20.0);
     g.emit(GameEvent::BossDefeated);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 1.0);
 }
@@ -678,7 +678,7 @@ fn ancient_uses_imported_suit_selector() {
         card(Value::Nine, Suit::Heart),
     ];
     // Flush: (35 + 50) * 4 * 1.5^5 = 340 * 7.59375 = 2581.875 -> 2581.
-    assert_eq!(score(&mut g, cards), 2581);
+    assert_eq!(score(&mut g, cards), 2581.0);
 }
 
 #[test]
@@ -694,7 +694,7 @@ fn idol_uses_imported_rank_and_suit() {
         card(Value::King, Suit::Heart),
     ];
     // Pair: (10 + 10 + 10) * (2 * 2^2) = 240.
-    assert_eq!(score(&mut g, cards), 240);
+    assert_eq!(score(&mut g, cards), 240.0);
 }
 
 #[test]
@@ -721,7 +721,7 @@ fn loyalty_card_counts_down_and_pays() {
     g.joker_state_mut(1).unwrap().counter = 1.0;
     g.joker_state_mut(1).unwrap().aux = 5.0;
     let ace = card(Value::Ace, Suit::Heart);
-    assert_eq!(score(&mut g, vec![ace]), (5 + 11) * 4);
+    assert_eq!(score(&mut g, vec![ace]), (5.0 + 11.0) * 4.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 5.0);
 }
 
@@ -825,7 +825,7 @@ fn cavendish_is_x3() {
     register(&mut g);
     g.joker_state_mut(1).unwrap().aux = 3.0;
     let ace = card(Value::Ace, Suit::Heart);
-    assert_eq!(score(&mut g, vec![ace]), (5 + 11) * 3);
+    assert_eq!(score(&mut g, vec![ace]), (5.0 + 11.0) * 3.0);
 }
 
 #[test]
@@ -835,10 +835,10 @@ fn mr_bones_saves_a_final_hand_above_25_percent() {
     register(&mut g);
     g.stage = crate::stage::Stage::Blind(Blind::Small);
     g.blind = Some(Blind::Small);
-    g.required_score_override = Some(100);
-    g.score = 40;
+    g.required_score_override = Some(100.0);
+    g.score = 40.0;
     g.plays = 0;
-    let cleared = g.handle_score(0).expect("scoring should not error");
+    let cleared = g.handle_score(0.0).expect("scoring should not error");
     assert!(cleared);
     assert!(g.jokers.is_empty());
 }
@@ -1073,7 +1073,7 @@ fn hiker_gains_between_retriggers_of_the_same_card() {
 
     // High card: 5 base chips. Hanging Chad scores the Ace three times.
     // Hiker gains +5 after each trigger, so the retriggers score 11, 16, 21.
-    assert_eq!(score(&mut g, vec![ace]), 5 + 11 + 16 + 21);
+    assert_eq!(score(&mut g, vec![ace]), 5.0 + 11.0 + 16.0 + 21.0);
     assert_eq!(g.available.cards()[0].bonus_chips, 15);
 }
 
@@ -1202,7 +1202,7 @@ fn castle_accumulates_chips_per_discarded_suit_card() {
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 6.0);
     let ace = card(Value::Ace, Suit::Heart);
     // High Card (5 + 11) + 6 Castle chips = 22.
-    assert_eq!(score(&mut g, vec![ace]), 22);
+    assert_eq!(score(&mut g, vec![ace]), 22.0);
 }
 
 #[test]
@@ -1219,7 +1219,7 @@ fn photograph_doubles_before_additive_jokers() {
     let jack = card(Value::Jack, Suit::Heart);
     // High Card J: 5 + 10 = 15 chips.
     // Photograph X2 first (1 -> 2), Popcorn +8 (-> 10), Abstract +15 (-> 25).
-    assert_eq!(score(&mut g, vec![jack]), 15 * 25);
+    assert_eq!(score(&mut g, vec![jack]), 15.0 * 25.0);
 }
 
 #[test]
@@ -1238,8 +1238,8 @@ fn smiley_before_photograph_is_better_than_reversed() {
     // High Card K: 15 chips.
     // Smiley left: +5 then X2 => 12 mult => 180.
     // Photo left: X2 then +5 => 7 mult => 105.
-    assert_eq!(score(&mut left, vec![king]), 180);
-    assert_eq!(score(&mut right, vec![king]), 105);
+    assert_eq!(score(&mut left, vec![king]), 180.0);
+    assert_eq!(score(&mut right, vec![king]), 105.0);
 }
 
 #[test]
@@ -1253,7 +1253,7 @@ fn photograph_retriggers_on_hanging_chad() {
     // High Card base 5 + K10 per trigger: Hanging Chad scores it 3 times
     // (5 + 10*3 = 35 chips). Photograph doubles each time: 1 -> 2 -> 4 -> 8.
     // 35 * 8 = 280.
-    assert_eq!(score(&mut g, vec![king]), 280);
+    assert_eq!(score(&mut g, vec![king]), 280.0);
 }
 
 #[test]
@@ -1265,7 +1265,7 @@ fn green_joker_gains_before_scoring_and_loses_on_discard() {
 
     let ace = card(Value::Ace, Suit::Heart);
     // Fresh Green: gain +1 before scoring, so (5 + 11) * (1 + 1) = 32.
-    assert_eq!(score(&mut g, vec![ace]), 32);
+    assert_eq!(score(&mut g, vec![ace]), 32.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 1.0);
 
     g.emit(GameEvent::Discard {
@@ -1275,7 +1275,7 @@ fn green_joker_gains_before_scoring_and_loses_on_discard() {
     });
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 0.0);
 
-    assert_eq!(score(&mut g, vec![ace]), 32);
+    assert_eq!(score(&mut g, vec![ace]), 32.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 1.0);
 }
 
@@ -1290,7 +1290,7 @@ fn two_green_jokers_both_scale() {
 
     let ace = card(Value::Ace, Suit::Heart);
     // Both gain +1 before scoring and both add +1: 16 * 3 = 48.
-    assert_eq!(score(&mut g, vec![ace]), 48);
+    assert_eq!(score(&mut g, vec![ace]), 48.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 1.0);
     assert_eq!(g.joker_state_mut(2).unwrap().counter, 1.0);
 
@@ -1302,7 +1302,7 @@ fn two_green_jokers_both_scale() {
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 0.0);
     assert_eq!(g.joker_state_mut(2).unwrap().counter, 0.0);
 
-    assert_eq!(score(&mut g, vec![ace]), 48);
+    assert_eq!(score(&mut g, vec![ace]), 48.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 1.0);
     assert_eq!(g.joker_state_mut(2).unwrap().counter, 1.0);
 }
@@ -1328,7 +1328,7 @@ fn invisible_duplicate_preserves_green_state_and_both_scale() {
 
     let ace = card(Value::Ace, Suit::Heart);
     // Both Greens copy 5 -> gain to 6 and add 6: 16 * 13 = 208.
-    assert_eq!(score(&mut g, vec![ace]), 208);
+    assert_eq!(score(&mut g, vec![ace]), 208.0);
     assert!(g.jokers.iter().all(|j| j.state().counter == 6.0));
 }
 
@@ -1349,7 +1349,7 @@ fn two_runner_jokers_both_gain() {
         card(Value::Ten, Suit::Heart),
     ];
     // Straight: (30 + 51 + 15 + 15) * 4 = 444.
-    assert_eq!(score(&mut g, straight), 444);
+    assert_eq!(score(&mut g, straight), 444.0);
     assert_eq!(g.joker_state_mut(1).unwrap().counter, 15.0);
     assert_eq!(g.joker_state_mut(2).unwrap().counter, 15.0);
 }
@@ -1397,7 +1397,7 @@ fn baron_is_retriggered_by_mime_and_red_seal() {
     add(&mut g, Jokers::Baron(Baron::default()));
     register(&mut g);
     // High card 2: 7 chips. Mime retriggers Baron for 1.5^2.
-    assert_eq!(score(&mut g, vec![played]), 15);
+    assert_eq!(score(&mut g, vec![played]), 15.0);
 
     king.seal = Some(Seal::Red);
     let mut g = Game::default();
@@ -1406,7 +1406,7 @@ fn baron_is_retriggered_by_mime_and_red_seal() {
     add(&mut g, Jokers::Baron(Baron::default()));
     register(&mut g);
     // A red seal also retriggers Baron: 1.5^2.
-    assert_eq!(score(&mut g, vec![played]), 15);
+    assert_eq!(score(&mut g, vec![played]), 15.0);
 }
 
 #[test]
@@ -1428,6 +1428,6 @@ fn vampire_consumes_stone_and_scores_the_stripped_rank() {
     g.register_jokers();
 
     // High card A plus the stripped Stone's 2: (5 + 11 + 2) * 1.1 = 19.8.
-    assert_eq!(score(&mut g, vec![ace, stone]), 19);
+    assert_eq!(score(&mut g, vec![ace, stone]), 19.0);
     assert!((g.joker_state_mut(1).unwrap().counter - 1.1).abs() < 1e-6);
 }

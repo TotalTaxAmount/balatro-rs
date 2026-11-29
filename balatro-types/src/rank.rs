@@ -1,11 +1,16 @@
 use strum::EnumIter;
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Hash, Copy)]
+// `chips`/`mult` are `f64`, so the type can no longer be `Eq`/`Ord`/`Hash`.
+// Nothing keys a map on `Level`; ordering is not part of its contract.
+#[derive(Debug, PartialEq, PartialOrd, Clone, Copy)]
 pub struct Level {
     pub level: usize,
-    pub chips: usize,
-    pub mult: usize,
+    /// Base chips for this hand level. `f64` because hand levels can be
+    /// pushed far past the range where a `usize` is faithful.
+    pub chips: f64,
+    /// Base mult for this hand level.
+    pub mult: f64,
     pub plays: usize,
 }
 

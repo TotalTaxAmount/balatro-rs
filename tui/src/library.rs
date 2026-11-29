@@ -13,7 +13,7 @@ pub struct LibraryEntry {
     pub agent: Option<String>,
     pub source: ReplaySource,
     pub result: Option<ReplayResult>,
-    pub score: Option<usize>,
+    pub score: Option<f64>,
     pub steps: Option<usize>,
     pub mtime: SystemTime,
 }
