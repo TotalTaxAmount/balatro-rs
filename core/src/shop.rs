@@ -83,6 +83,12 @@ pub struct ShopOffer<T> {
     /// True when the offered item is already owned (voucher imports). Such
     /// an offer is shown for fidelity but cannot be bought again.
     pub owned: bool,
+    /// The offer's 0-based index in the live client's area, when imported
+    /// from a live shop. Jokers/consumables/playing cards share one mixed
+    /// `shop.cards` order in the client, while vouchers and packs each have
+    /// their own area. Simulated offers leave this `None`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub client_index: Option<usize>,
 }
 
 /// The listed price of an item before any shop-wide discount.
@@ -134,6 +140,7 @@ impl<T> ShopOffer<T> {
             item,
             free: false,
             owned: false,
+            client_index: None,
         }
     }
 
@@ -144,6 +151,7 @@ impl<T> ShopOffer<T> {
             cost,
             free,
             owned: false,
+            client_index: None,
         }
     }
 
@@ -154,7 +162,20 @@ impl<T> ShopOffer<T> {
             cost,
             free,
             owned,
+            client_index: None,
         }
+    }
+
+    /// Attach the live client's 0-based offer index. Used by live imports so
+    /// wrappers can address the exact shelf slot the client will buy.
+    pub fn at_client_index(mut self, index: usize) -> Self {
+        self.client_index = Some(index);
+        self
+    }
+
+    /// The live client's offer index, or `None` for simulated offers.
+    pub fn client_index(&self) -> Option<usize> {
+        self.client_index
     }
 
     /// What this offer costs right now. Free offers are always $0; otherwise
@@ -968,6 +989,55 @@ mod tests {
             .expect("free joker is affordable")
             .collect();
         assert_eq!(moves, vec![Action::BuyJoker(j1)]);
+    }
+
+    #[test]
+    fn test_simulated_offers_have_no_client_index() {
+        let mut shop = Shop::new();
+        let planetarium = Planetarium::new();
+        let vouchers = Vouchers::new();
+        let ctx = ShopContext::for_test(&planetarium, &vouchers, 1);
+        shop.refresh(&ctx, &mut fast_backend());
+
+        assert!(
+            shop.jokers
+                .iter()
+                .all(|offer| offer.client_index().is_none())
+                && shop
+                    .consumables
+                    .iter()
+                    .all(|offer| offer.client_index().is_none())
+                && shop
+                    .cards
+                    .iter()
+                    .all(|offer| offer.client_index().is_none())
+                && shop
+                    .packs
+                    .iter()
+                    .all(|offer| offer.client_index().is_none()),
+            "simulated offers must not claim a live shelf slot"
+        );
+    }
+
+    #[test]
+    fn test_imported_offers_keep_their_client_index() {
+        let card = Card::new(Value::Ace, Suit::Spade);
+        let imported = CardOffer::with_cost(card, 6, false).at_client_index(3);
+        assert_eq!(imported.client_index(), Some(3));
+        assert_eq!(imported.cost, 6);
+
+        // Serde round-trips the index and defaults it for older payloads.
+        let json = serde_json::to_value(&imported).expect("serialize offer");
+        assert_eq!(json["client_index"], 3);
+        let restored: CardOffer = serde_json::from_value(json).expect("deserialize offer");
+        assert_eq!(restored.client_index(), Some(3));
+        let mut legacy = serde_json::to_value(&imported).expect("serialize offer");
+        legacy
+            .as_object_mut()
+            .expect("object")
+            .remove("client_index");
+        let restored: CardOffer = serde_json::from_value(legacy).expect("legacy offer");
+        assert_eq!(restored.client_index(), None);
     }
 
     #[test]
