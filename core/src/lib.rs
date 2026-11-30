@@ -397,6 +397,51 @@ mod tests {
     }
 
     #[test]
+    fn test_select_hand_indices_replaces_the_selection_by_position() {
+        use crate::available::Available;
+        use crate::card::{Card, Suit, Value};
+        use crate::stage::Blind;
+
+        let cards = vec![
+            Card::new(Value::Ace, Suit::Spade),
+            Card::new(Value::King, Suit::Heart),
+            Card::new(Value::Queen, Suit::Club),
+        ];
+        let mut g = Game::default();
+        g.start();
+        g.stage = Stage::Blind(Blind::Small);
+        g.available = Available::from_cards(cards.iter().map(|card| (*card, false)).collect());
+
+        g.select_hand_indices(&[0, 2]).unwrap();
+        let selected: Vec<usize> = g.available.selected().iter().map(|card| card.id).collect();
+        assert_eq!(selected, vec![cards[0].id, cards[2].id]);
+        // Positions are unchanged: only the selected flags were replaced.
+        let ids: Vec<usize> = g.available.cards().iter().map(|card| card.id).collect();
+        assert_eq!(ids, cards.iter().map(|card| card.id).collect::<Vec<_>>());
+
+        // A second call replaces, rather than adds to, the selection.
+        g.select_hand_indices(&[1]).unwrap();
+        let selected: Vec<usize> = g.available.selected().iter().map(|card| card.id).collect();
+        assert_eq!(selected, vec![cards[1].id]);
+
+        // Duplicates and out-of-range positions are rejected and leave the
+        // selection untouched.
+        assert!(matches!(
+            g.select_hand_indices(&[0, 0]),
+            Err(GameError::InvalidAction)
+        ));
+        assert!(matches!(
+            g.select_hand_indices(&[3]),
+            Err(GameError::InvalidAction)
+        ));
+        assert_eq!(g.available.selected().len(), 1);
+
+        g.clear_hand_selection();
+        assert!(g.available.selected().is_empty());
+        assert_eq!(g.available.cards().len(), cards.len());
+    }
+
+    #[test]
     fn test_spectral_hand_select_and_apply_round_trip() {
         use crate::card::Seal;
         use crate::pack::{Pack, PackCategory, PackContent, PackSize};

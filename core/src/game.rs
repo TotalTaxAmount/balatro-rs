@@ -3848,6 +3848,37 @@ impl Game {
         self.select_ids(&ids)
     }
 
+    /// Replace the whole hand selection with the cards at `indices`, which are
+    /// 0-based positions in `available.cards()`.
+    ///
+    /// This is the simulator twin of the client's tarot/spectral target loop:
+    /// existing highlights are cleared and each listed position is selected.
+    /// Duplicate or out-of-range positions are rejected. The selection is
+    /// exact — unlike `select_live_ids`, it does not re-add Cerulean Bell's
+    /// forced card, because the client's target endpoints replace the
+    /// highlight wholesale rather than merging it.
+    pub fn select_hand_indices(&mut self, indices: &[usize]) -> Result<(), GameError> {
+        let hand = self.available.cards();
+        let mut selected = vec![false; hand.len()];
+        for &index in indices {
+            let flag = selected.get_mut(index).ok_or(GameError::InvalidAction)?;
+            if *flag {
+                return Err(GameError::InvalidAction);
+            }
+            *flag = true;
+        }
+        self.available = Available::from_cards(hand.into_iter().zip(selected).collect());
+        Ok(())
+    }
+
+    /// Clear every hand selection, keeping the cards and their order. Used
+    /// after a tarot/spectral consumes its targets.
+    pub fn clear_hand_selection(&mut self) {
+        let hand = self.available.cards();
+        self.available =
+            Available::from_cards(hand.into_iter().map(|card| (card, false)).collect());
+    }
+
     /// Replay an action taken in the live client. Card ids are the parsed
     /// client ids, so both games must have been built from the same state.
     pub fn apply_live_action(&mut self, action: LiveAction) -> Result<(), GameError> {
