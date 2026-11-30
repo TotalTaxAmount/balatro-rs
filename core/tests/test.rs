@@ -89,7 +89,7 @@ fn test_real_rng_mode_shop_playing_cards() {
         g.stage = Stage::PostBlind();
         g.handle_action(Action::CashOut(0)).expect("cash out");
 
-        g.shop.voucher = Some(Voucher::MagicTrick);
+        g.shop.vouchers = vec![Voucher::MagicTrick.into()];
         g.money = 1000;
         g.handle_action(Action::BuyVoucher(Voucher::MagicTrick))
             .expect("buy Magic Trick");
@@ -101,7 +101,7 @@ fn test_real_rng_mode_shop_playing_cards() {
             if g.deck.cards().len() >= g.config.deck_max {
                 break;
             }
-            while let Some(card) = g.shop.cards.first().copied() {
+            while let Some(card) = g.shop.cards.first().map(|offer| offer.item) {
                 let deck_before = g.deck.cards().len();
                 g.money = 1000;
                 g.handle_action(Action::BuyPlayingCard(card))

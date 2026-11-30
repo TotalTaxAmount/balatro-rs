@@ -2592,7 +2592,7 @@ mod tests {
         // Buy (and apply) the joker
         g.money += 1000; // Give adequate money to buy
         g.stage = Stage::Shop();
-        g.shop.jokers.push(joker.clone());
+        g.shop.jokers.push(joker.clone().into());
         g.buy_joker(joker).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // Second score with joker applied
@@ -2996,7 +2996,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3043,7 +3043,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3081,7 +3081,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3124,7 +3124,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3180,7 +3180,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3355,7 +3355,7 @@ mod tests {
         let j = Jokers::JokerStencil(JokerStencil::default());
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 80.0);
@@ -3364,7 +3364,7 @@ mod tests {
         let j2 = Jokers::Banner(Banner::default());
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j2.clone());
+        g.shop.jokers.push(j2.clone().into());
         g.buy_joker(j2).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // (5 + 11 + 4*30) * 4 = 136 * 4 = 544
@@ -3389,7 +3389,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3421,7 +3421,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3497,7 +3497,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let aj = Jokers::AbstractJoker(AbstractJoker::default());
-        g.shop.jokers.push(aj.clone());
+        g.shop.jokers.push(aj.clone().into());
         g.buy_joker(aj).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 64.0);
@@ -3507,7 +3507,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let sf = Jokers::ScaryFace(ScaryFace::default());
-        g.shop.jokers.push(sf.clone());
+        g.shop.jokers.push(sf.clone().into());
         g.buy_joker(sf).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 112.0);
@@ -3537,7 +3537,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let sf = Jokers::ScaryFace(ScaryFace::default());
-        g.shop.jokers.push(sf.clone());
+        g.shop.jokers.push(sf.clone().into());
         g.buy_joker(sf).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 220.0);
@@ -3548,7 +3548,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let p = Jokers::Pareidolia(Pareidolia::default());
-        g.shop.jokers.push(p.clone());
+        g.shop.jokers.push(p.clone().into());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 820.0);
@@ -3654,7 +3654,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let es = Jokers::EvenSteven(EvenSteven::default());
-        g.shop.jokers.push(es.clone());
+        g.shop.jokers.push(es.clone().into());
         g.buy_joker(es).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 35.0);
@@ -3662,7 +3662,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let p = Jokers::Pareidolia(Pareidolia::default());
-        g.shop.jokers.push(p.clone());
+        g.shop.jokers.push(p.clone().into());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 7.0);
@@ -3686,7 +3686,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let ot = Jokers::OddTodd(OddTodd::default());
-        g.shop.jokers.push(ot.clone());
+        g.shop.jokers.push(ot.clone().into());
         g.buy_joker(ot).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 39.0);
@@ -3694,7 +3694,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let p = Jokers::Pareidolia(Pareidolia::default());
-        g.shop.jokers.push(p.clone());
+        g.shop.jokers.push(p.clone().into());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 8.0);
@@ -3748,7 +3748,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3773,7 +3773,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3863,7 +3863,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3895,7 +3895,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3932,7 +3932,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::MidasMask(MidasMask::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3958,10 +3958,10 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let mm = Jokers::MidasMask(MidasMask::default());
-        g.shop.jokers.push(mm.clone());
+        g.shop.jokers.push(mm.clone().into());
         g.buy_joker(mm).unwrap();
         let p = Jokers::Pareidolia(Pareidolia::default());
-        g.shop.jokers.push(p.clone());
+        g.shop.jokers.push(p.clone().into());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -3987,7 +3987,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::MidasMask(MidasMask::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4056,7 +4056,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4091,7 +4091,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4120,9 +4120,9 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(rp.clone());
+        g.shop.jokers.push(rp.clone().into());
         g.buy_joker(rp).unwrap();
-        g.shop.jokers.push(p.clone());
+        g.shop.jokers.push(p.clone().into());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4161,7 +4161,7 @@ mod tests {
         let midas = Jokers::MidasMask(MidasMask::default());
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(midas.clone());
+        g.shop.jokers.push(midas.clone().into());
         g.buy_joker(midas).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         g.calc_score(best.clone());
@@ -4169,7 +4169,7 @@ mod tests {
         let pareidolia = Jokers::Pareidolia(Pareidolia::default());
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(pareidolia.clone());
+        g.shop.jokers.push(pareidolia.clone().into());
         g.buy_joker(pareidolia).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         g.calc_score(best.clone());
@@ -4177,7 +4177,7 @@ mod tests {
         let bb = Jokers::BaseballCard(BaseballCard::default());
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(bb.clone());
+        g.shop.jokers.push(bb.clone().into());
         g.buy_joker(bb).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4201,7 +4201,7 @@ mod tests {
         let bb = Jokers::BaseballCard(BaseballCard::default());
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(bb.clone());
+        g.shop.jokers.push(bb.clone().into());
         g.buy_joker(bb).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4231,7 +4231,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4259,7 +4259,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         g.money = 0;
@@ -4351,7 +4351,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4370,7 +4370,7 @@ mod tests {
         let mut g = Game::default();
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4393,7 +4393,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4413,7 +4413,7 @@ mod tests {
         let mut g = Game::default();
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4438,7 +4438,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4457,7 +4457,7 @@ mod tests {
         let mut g = Game::default();
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4480,7 +4480,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4498,7 +4498,7 @@ mod tests {
         let mut g = Game::default();
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4590,7 +4590,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4614,7 +4614,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4639,7 +4639,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4660,7 +4660,7 @@ mod tests {
 
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4701,7 +4701,7 @@ mod tests {
         };
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4781,7 +4781,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let sb = Jokers::SockAndBuskin(SockAndBuskin::default());
-        g.shop.jokers.push(sb.clone());
+        g.shop.jokers.push(sb.clone().into());
         g.buy_joker(sb).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 7.0);
@@ -4789,7 +4789,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let p = Jokers::Pareidolia(Pareidolia::default());
-        g.shop.jokers.push(p.clone());
+        g.shop.jokers.push(p.clone().into());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         assert_eq!(g.calc_score(best.clone()), 9.0);
@@ -4816,7 +4816,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let hack = Jokers::Hack(Hack::default());
-        g.shop.jokers.push(hack.clone());
+        g.shop.jokers.push(hack.clone().into());
         g.buy_joker(hack).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // + Hack: 2 triggers (base 1 + Hack's 1) -> (5 + 3*2) * 1 = 11
@@ -4825,7 +4825,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let sb = Jokers::SockAndBuskin(SockAndBuskin::default());
-        g.shop.jokers.push(sb.clone());
+        g.shop.jokers.push(sb.clone().into());
         g.buy_joker(sb).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // + SockAndBuskin, no Pareidolia yet: Three isn't a face card -> unchanged
@@ -4834,7 +4834,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let p = Jokers::Pareidolia(Pareidolia::default());
-        g.shop.jokers.push(p.clone());
+        g.shop.jokers.push(p.clone().into());
         g.buy_joker(p).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // + Pareidolia: SockAndBuskin's check now passes too -> 3 triggers
@@ -4844,7 +4844,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let hc = Jokers::HangingChad(HangingChad::default());
-        g.shop.jokers.push(hc.clone());
+        g.shop.jokers.push(hc.clone().into());
         g.buy_joker(hc).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // + HangingChad: card is first -> +2 more -> 5 triggers total
@@ -4873,7 +4873,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::Mime(Mime::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4897,7 +4897,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::Dusk(Dusk::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4917,7 +4917,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::Supernova(Supernova::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4944,7 +4944,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::RideTheBus(RideTheBus::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -4969,7 +4969,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::CardSharp(CardSharp::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5008,7 +5008,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::Obelisk(Obelisk::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5064,7 +5064,7 @@ mod tests {
         g.money += 1000;
         g.stage = Stage::Shop();
         let j = Jokers::Obelisk(Obelisk::default());
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5093,7 +5093,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::WeeJoker(WeeJoker::default());
         j.set_instance_id(42);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5122,7 +5122,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::SpareTrousers(SpareTrousers::default());
         j.set_instance_id(99);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5146,7 +5146,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::TradingCard(TradingCard::default());
         j.set_instance_id(1);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5225,7 +5225,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::HitTheRoad(HitTheRoad::default());
         j.set_instance_id(1);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5298,7 +5298,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::Yorick(Yorick::default());
         j.set_instance_id(1);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5329,7 +5329,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::Castle(Castle::default());
         j.set_instance_id(1);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5369,7 +5369,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::MailInRebate(MailInRebate::default());
         j.set_instance_id(1);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 
@@ -5406,11 +5406,11 @@ mod tests {
         g.stage = Stage::Shop();
         let mut castle = Jokers::Castle(Castle::default());
         castle.set_instance_id(1);
-        g.shop.jokers.push(castle.clone());
+        g.shop.jokers.push(castle.clone().into());
         g.buy_joker(castle).unwrap();
         let mut mail = Jokers::MailInRebate(MailInRebate::default());
         mail.set_instance_id(2);
-        g.shop.jokers.push(mail.clone());
+        g.shop.jokers.push(mail.clone().into());
         g.buy_joker(mail).unwrap();
         g.stage = Stage::Blind(Blind::Small);
 

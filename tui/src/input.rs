@@ -226,23 +226,35 @@ fn execute_pack_pick(app: &mut AppState, idx: usize) -> bool {
 /// paths through the shop Buy/Cancel overlay.
 fn execute_shop_buy(app: &mut AppState, slot: ShopSlot) -> bool {
     match slot {
-        ShopSlot::Joker(idx) => match app.game.shop.jokers.get(idx).cloned() {
+        ShopSlot::Joker(idx) => match app
+            .game
+            .shop
+            .jokers
+            .get(idx)
+            .map(|offer| offer.item.clone())
+        {
             Some(joker) => app.apply_action(Action::BuyJoker(joker)),
             None => false,
         },
-        ShopSlot::Consumable(idx) => match app.game.shop.consumables.get(idx).copied() {
+        ShopSlot::Consumable(idx) => match app
+            .game
+            .shop
+            .consumables
+            .get(idx)
+            .map(|offer| offer.item.clone())
+        {
             Some(c) => app.apply_action(Action::BuyConsumable(c)),
             None => false,
         },
-        ShopSlot::Pack(idx) => match app.game.shop.packs.get(idx).cloned() {
+        ShopSlot::Pack(idx) => match app.game.shop.packs.get(idx).map(|offer| offer.item.clone()) {
             Some(pack) => app.apply_action(Action::BuyPack(pack)),
             None => false,
         },
-        ShopSlot::Voucher => match app.game.shop.voucher {
+        ShopSlot::Voucher => match app.game.shop.vouchers.first().map(|offer| offer.item) {
             Some(voucher) => app.apply_action(Action::BuyVoucher(voucher)),
             None => false,
         },
-        ShopSlot::PlayingCard(idx) => match app.game.shop.cards.get(idx).copied() {
+        ShopSlot::PlayingCard(idx) => match app.game.shop.cards.get(idx).map(|offer| offer.item) {
             Some(card) => app.apply_action(Action::BuyPlayingCard(card)),
             None => false,
         },
@@ -535,7 +547,7 @@ fn handle_key_shop(app: &mut AppState, key: KeyEvent) {
 fn handle_key_shop_packs(app: &mut AppState, key: KeyEvent) {
     let pack_count = app.game.shop.packs.len();
     // The ante's voucher offer occupies one slot past the last pack.
-    let count = pack_count + usize::from(app.game.shop.voucher.is_some());
+    let count = pack_count + usize::from(!app.game.shop.vouchers.is_empty());
     match key.code {
         KeyCode::Left => {
             if app.cursor > 0 {
@@ -732,25 +744,25 @@ fn open_inspect(app: &mut AppState) {
             let consumable_count = app.game.shop.consumables.len();
             if app.cursor < joker_count {
                 if let Some(joker) = app.game.shop.jokers.get(app.cursor) {
-                    app.overlay = Some(Overlay::Inspect(InspectTarget::Joker(joker.clone())));
+                    app.overlay = Some(Overlay::Inspect(InspectTarget::Joker(joker.item.clone())));
                 }
             } else if app.cursor < joker_count + consumable_count {
                 let ci = app.cursor - joker_count;
                 if let Some(c) = app.game.shop.consumables.get(ci) {
-                    app.overlay = Some(Overlay::Inspect(InspectTarget::Consumable(*c)));
+                    app.overlay = Some(Overlay::Inspect(InspectTarget::Consumable(c.item.clone())));
                 }
             } else {
                 let di = app.cursor - joker_count - consumable_count;
                 if let Some(card) = app.game.shop.cards.get(di) {
-                    app.overlay = Some(Overlay::Inspect(InspectTarget::Card(*card)));
+                    app.overlay = Some(Overlay::Inspect(InspectTarget::Card(card.item)));
                 }
             }
         }
         FocusZone::ShopPacks => {
             if let Some(pack) = app.game.shop.packs.get(app.cursor) {
-                app.overlay = Some(Overlay::Inspect(InspectTarget::Pack(pack.clone())));
-            } else if let Some(voucher) = app.game.shop.voucher {
-                app.overlay = Some(Overlay::Inspect(InspectTarget::Voucher(voucher)));
+                app.overlay = Some(Overlay::Inspect(InspectTarget::Pack(pack.item.clone())));
+            } else if let Some(voucher) = app.game.shop.vouchers.first() {
+                app.overlay = Some(Overlay::Inspect(InspectTarget::Voucher(voucher.item)));
             }
         }
         FocusZone::PackContents => {
@@ -904,7 +916,7 @@ fn dispatch_mouse_click(app: &mut AppState, id: crate::app::WidgetId) {
         ShopVoucher => {
             app.focus = FocusZone::ShopPacks;
             app.cursor = app.game.shop.packs.len();
-            if app.game.shop.voucher.is_some() {
+            if !app.game.shop.vouchers.is_empty() {
                 app.overlay = Some(Overlay::ShopBuy(ShopSlot::Voucher));
                 app.overlay_cursor = 0;
             }
@@ -1071,7 +1083,7 @@ mod tests {
         game.stage = Stage::PostBlind();
         game.handle_action(Action::CashOut(0)).expect("cash out");
         game.money = 100;
-        game.shop.voucher = Some(voucher);
+        game.shop.vouchers = vec![voucher.into()];
         let mut app = AppState::new(game);
         app.sync_focus_to_stage();
         app
@@ -1120,7 +1132,7 @@ mod tests {
         ));
         handle_key(&mut app, key(KeyCode::Enter));
         assert!(app.game.vouchers.has(Voucher::Overstock));
-        assert_eq!(app.game.shop.voucher, None);
+        assert!(app.game.shop.vouchers.is_empty());
     }
 
     #[test]
@@ -1184,7 +1196,7 @@ mod tests {
         // Reroll until a playing card shows up in a shop slot.
         let mut card = None;
         for _ in 0..500 {
-            if let Some(c) = app.game.shop.cards.first().copied() {
+            if let Some(c) = app.game.shop.cards.first().map(|offer| offer.item) {
                 card = Some(c);
                 break;
             }

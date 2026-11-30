@@ -492,7 +492,10 @@ impl ActionSpace {
                 && (self.buy_voucher_min()..=self.buy_voucher_max()).contains(&n) =>
             {
                 game.shop
-                    .voucher
+                    .vouchers
+                    .iter()
+                    .find(|offer| offer.effective_cost(0) <= game.money)
+                    .map(|offer| offer.item)
                     .map(Action::BuyVoucher)
                     .ok_or(ActionSpaceError::InvalidActionConversion)
             }
@@ -765,7 +768,7 @@ mod tests {
             size: PackSize::Normal,
             contents: vec![PackContent::Spectral(Spectral::Talisman)],
         };
-        g.shop.packs = vec![pack.clone()];
+        g.shop.packs = vec![pack.clone().into()];
         g.handle_action(Action::BuyPack(pack)).unwrap();
         g.handle_action(Action::PickPackCard(PackContent::Spectral(
             Spectral::Talisman,

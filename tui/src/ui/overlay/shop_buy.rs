@@ -135,11 +135,11 @@ fn item_info(
         }
         ShopSlot::Voucher => {
             // Vouchers are never discounted by Clearance Sale / Liquidation.
-            let voucher = app.game.shop.voucher?;
+            let voucher = app.game.shop.vouchers.first()?;
             Some((
                 format!(" {} ", voucher.name()),
                 voucher.cost(),
-                voucher_lines(&voucher, w),
+                voucher_lines(voucher, w),
             ))
         }
         ShopSlot::PlayingCard(idx) => {

@@ -14,7 +14,7 @@ use crate::planet::{Planetarium, Planets};
 use crate::rank::HandRank;
 use crate::rng::{Backend, FastBackend, RealBackend, RngBackend};
 use crate::score::{ScoreSource, ScoreStep, ScoreTrace};
-use crate::shop::{Shop, ShopContext};
+use crate::shop::{Shop, ShopContext, VoucherOffer};
 use crate::spectral::SpectralEffect;
 use crate::stage::{Blind, BlindExt, End, Stage};
 use crate::tag::{Tag, TagInstance};
@@ -3015,9 +3015,12 @@ impl Game {
         }
         self.voucher_ante = Some(self.ante_current);
         let vouchers = self.vouchers.clone();
-        self.shop.voucher = self
+        self.shop.vouchers = self
             .backend
-            .gen_voucher(self.ante_current.as_i32(), &vouchers);
+            .gen_voucher(self.ante_current.as_i32(), &vouchers)
+            .map(VoucherOffer::from)
+            .into_iter()
+            .collect();
     }
 
     pub(crate) fn reroll(&mut self) -> Result<(), GameError> {
@@ -3034,9 +3037,9 @@ impl Game {
         self.emit(GameEvent::Reroll);
         let planetarium = self.planetarium.clone();
         let mut held = self.consumables.clone();
-        held.extend(self.shop.consumables.clone());
+        held.extend(self.shop.consumables.iter().map(|offer| offer.item.clone()));
         let mut held_jokers = self.jokers.clone();
-        held_jokers.extend(self.shop.jokers.clone());
+        held_jokers.extend(self.shop.jokers.iter().map(|offer| offer.item.clone()));
         let vouchers = self.vouchers.clone();
         // Note: `refresh_cards`, not `refresh` — rerolls leave the packs
         // and the voucher offer untouched.
@@ -3115,7 +3118,12 @@ impl Game {
         if self.jokers.len() >= self.joker_slots() {
             return Err(GameError::NoAvailableSlot);
         }
-        let cost = self.price(joker.cost());
+        let offer = self
+            .shop
+            .joker_offer(&joker)
+            .cloned()
+            .ok_or(GameError::NoJokerMatch)?;
+        let cost = offer.effective_cost(self.vouchers.discount_pct());
         self.ensure_affordable(cost)?;
         self.shop.buy_joker(&joker)?;
         self.spend(cost)?;
@@ -3134,10 +3142,15 @@ impl Game {
         if self.consumables.len() >= self.consumable_slots() {
             return Err(GameError::NoAvailableSlot);
         }
+        let offer = self
+            .shop
+            .consumable_offer(&consumable)
+            .cloned()
+            .ok_or(GameError::NoConsumableMatch)?;
         let cost = if self.has_astronomer() && matches!(consumable, Consumable::Planet(_)) {
             0
         } else {
-            self.price(consumable.cost())
+            offer.effective_cost(self.vouchers.discount_pct())
         };
         self.ensure_affordable(cost)?;
         self.shop.buy_consumable(&consumable)?;
@@ -3152,15 +3165,22 @@ impl Game {
         if self.stage != Stage::Shop() {
             return Err(GameError::InvalidStage);
         }
-        if self.vouchers.has(voucher) {
+        let offer = self
+            .shop
+            .voucher_offer(&voucher)
+            .cloned()
+            .ok_or(GameError::NoVoucherMatch)?;
+        if offer.owned || self.vouchers.has(voucher) {
             return Err(GameError::VoucherAlreadyRedeemed);
         }
-        // Vouchers are exempt from Clearance Sale / Liquidation.
-        if voucher.cost() > self.money {
+        // Vouchers are exempt from Clearance Sale / Liquidation (and from
+        // free offers unless the client explicitly zeroed the price).
+        let cost = offer.effective_cost(0);
+        if cost > self.money {
             return Err(GameError::InvalidBalance);
         }
         self.shop.buy_voucher(&voucher)?;
-        self.money -= voucher.cost();
+        self.money -= cost;
         self.vouchers.redeem(voucher);
         self.backend.on_voucher_bought(&voucher);
         self.apply_voucher(voucher);
@@ -3188,9 +3208,9 @@ impl Game {
         if matches!(voucher, Voucher::Overstock | Voucher::OverstockPlus) {
             let planetarium = self.planetarium.clone();
             let mut held = self.consumables.clone();
-            held.extend(self.shop.consumables.clone());
+            held.extend(self.shop.consumables.iter().map(|offer| offer.item.clone()));
             let mut held_jokers = self.jokers.clone();
-            held_jokers.extend(self.shop.jokers.clone());
+            held_jokers.extend(self.shop.jokers.iter().map(|offer| offer.item.clone()));
             let vouchers = self.vouchers.clone();
             let ctx = self.shop_context(&planetarium, &held, &held_jokers, &vouchers);
             self.shop.top_up_cards(&ctx, &mut self.backend);
@@ -3206,7 +3226,11 @@ impl Game {
         {
             return Err(GameError::NoAvailableSlot);
         }
-        let cost = self.price(card.shop_cost());
+        let cost = self
+            .shop
+            .card_offer(&card)
+            .map(|offer| offer.effective_cost(self.vouchers.discount_pct()))
+            .ok_or(GameError::NoCardMatch)?;
         self.ensure_affordable(cost)?;
         let bought = self.shop.buy_card(&card)?;
         self.spend(cost)?;
@@ -3357,10 +3381,15 @@ impl Game {
         if self.stage != Stage::Shop() {
             return Err(GameError::InvalidStage);
         }
+        let offer = self
+            .shop
+            .pack_offer(&pack)
+            .cloned()
+            .ok_or(GameError::InvalidAction)?;
         let cost = if self.has_astronomer() && pack.category == PackCategory::Celestial {
             0
         } else {
-            self.price(pack.cost())
+            offer.effective_cost(self.vouchers.discount_pct())
         };
         self.ensure_affordable(cost)?;
         self.shop.buy_pack(&pack)?;
@@ -4047,7 +4076,7 @@ impl Game {
         let max_joker_id = game
             .jokers
             .iter()
-            .chain(game.shop.jokers.iter())
+            .chain(game.shop.jokers.iter().map(|offer| &offer.item))
             .map(|j| j.instance_id())
             .filter(|&id| id > 0)
             .max();
@@ -4181,7 +4210,7 @@ mod tests {
         let vouchers = Vouchers::new();
         let ctx = ShopContext::for_test(&planetarium, &vouchers, 1);
         g.shop.refresh(&ctx, &mut g.backend);
-        let bought = g.shop.jokers[0].clone();
+        let bought = g.shop.jokers[0].item.clone();
         g.buy_joker(bought.clone()).expect("buy joker");
 
         for ante in 1..=50 {
@@ -4196,7 +4225,7 @@ mod tests {
                 g.shop
                     .jokers
                     .iter()
-                    .all(|j| std::mem::discriminant(j) != std::mem::discriminant(&bought)),
+                    .all(|j| std::mem::discriminant(&j.item) != std::mem::discriminant(&bought)),
                 "bought joker {} reappeared in shop while still owned (ante {ante})",
                 bought.name()
             );
@@ -4220,7 +4249,7 @@ mod tests {
         let vouchers = Vouchers::new();
         let ctx = ShopContext::for_test(&planetarium, &vouchers, 1);
         g.shop.refresh(&ctx, &mut g.backend);
-        let bought = g.shop.jokers[0].clone();
+        let bought = g.shop.jokers[0].item.clone();
         g.buy_joker(bought.clone()).expect("buy joker");
         g.sell_joker(0).expect("sell joker");
 
@@ -4231,7 +4260,7 @@ mod tests {
             if g.shop
                 .jokers
                 .iter()
-                .any(|j| std::mem::discriminant(j) == std::mem::discriminant(&bought))
+                .any(|j| std::mem::discriminant(&j.item) == std::mem::discriminant(&bought))
             {
                 reappeared = true;
                 break;
@@ -6847,10 +6876,50 @@ mod tests {
         g.stage = Stage::Shop();
         g.money = 10;
         let j1 = crate::joker::jokers_by_rarity(crate::joker::Rarity::Common)[0].clone();
-        g.shop.jokers = vec![j1.clone()];
+        g.shop.jokers = vec![j1.clone().into()];
         g.buy_joker(j1.clone()).expect("buy joker");
         assert_eq!(g.money, 10 - j1.cost());
         assert_eq!(g.jokers.len(), 1);
+    }
+
+    #[test]
+    fn test_buy_joker_uses_the_offer_cost_and_free_flag() {
+        use crate::shop::JokerOffer;
+
+        let mut g = Game::default();
+        g.start();
+        g.stage = Stage::Shop();
+        g.money = 10;
+        let j1 = crate::joker::jokers_by_rarity(crate::joker::Rarity::Common)[0].clone();
+        let j2 = crate::joker::jokers_by_rarity(crate::joker::Rarity::Common)[1].clone();
+        g.shop.jokers = vec![
+            JokerOffer::with_cost(j1.clone(), 2, false),
+            JokerOffer::with_cost(j2.clone(), 99, true),
+        ];
+
+        // A free offer costs nothing even though its listed price is absurd.
+        g.buy_joker(j2).expect("buy free joker");
+        assert_eq!(g.money, 10);
+        // A non-free offer uses its own price, not the joker's base cost.
+        g.buy_joker(j1).expect("buy costed joker");
+        assert_eq!(g.money, 8);
+    }
+
+    #[test]
+    fn test_buy_joker_discounts_the_offer_cost_not_the_item_cost() {
+        use crate::shop::JokerOffer;
+
+        let mut g = Game::default();
+        g.start();
+        g.stage = Stage::Shop();
+        g.money = 100;
+        g.vouchers = Vouchers::from_owned(vec![Voucher::ClearanceSale]);
+        let joker = crate::joker::jokers_by_rarity(crate::joker::Rarity::Common)[0].clone();
+        g.shop.jokers = vec![JokerOffer::with_cost(joker.clone(), 10, false)];
+
+        g.buy_joker(joker).expect("buy joker");
+        // 25% off the offer's $10, not 25% off the joker's base cost.
+        assert_eq!(g.money, 93);
     }
 
     #[test]
@@ -7757,7 +7826,7 @@ mod tests {
         j.set_edition(Edition::Foil);
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // Foil fires before TheJoker: chips += 50, then +4 mult
@@ -7780,7 +7849,7 @@ mod tests {
         j.set_edition(Edition::Holographic);
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // Holo fires before TheJoker: mult += 10, then +4 mult
@@ -7803,7 +7872,7 @@ mod tests {
         j.set_edition(Edition::Polychrome);
         g.money += 1000;
         g.stage = Stage::Shop();
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         g.stage = Stage::Blind(Blind::Small);
         // TheJoker fires (+4 mult), then Polychrome x1.5: (1+4)*1.5 = 7.5
@@ -7822,7 +7891,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::TheJoker(TheJoker::default());
         j.set_edition(Edition::Negative);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
 
         assert_eq!(g.config.joker_slots, slots_before + 1);
@@ -7839,7 +7908,7 @@ mod tests {
         g.stage = Stage::Shop();
         let mut j = Jokers::TheJoker(TheJoker::default());
         j.set_edition(Edition::Negative);
-        g.shop.jokers.push(j.clone());
+        g.shop.jokers.push(j.clone().into());
         g.buy_joker(j).unwrap();
         assert_eq!(g.config.joker_slots, slots_before + 1);
 
@@ -8244,7 +8313,7 @@ mod tests {
         };
         let cost = pack.cost();
         let picks = pack.picks_allowed();
-        g.shop.packs.push(pack.clone());
+        g.shop.packs.push(pack.clone().into());
         g.buy_pack(pack).expect("buy pack");
         assert_eq!(g.stage, Stage::PackOpen());
         assert_eq!(g.money, 100 - cost);
@@ -8592,7 +8661,7 @@ mod tests {
         g.stage = Stage::Shop();
         g.money = 10;
         let old_joker = crate::joker::jokers_by_rarity(crate::joker::Rarity::Common)[0].clone();
-        g.shop.jokers = vec![old_joker.clone()];
+        g.shop.jokers = vec![old_joker.clone().into()];
         g.shop.consumables = Vec::new();
         g.reroll().expect("reroll");
         assert_eq!(g.shop.jokers.len() + g.shop.consumables.len(), 2);
@@ -8600,7 +8669,7 @@ mod tests {
             .shop
             .jokers
             .iter()
-            .any(|j| std::mem::discriminant(j) == std::mem::discriminant(&old_joker));
+            .any(|j| std::mem::discriminant(&j.item) == std::mem::discriminant(&old_joker));
         assert!(!still_present);
     }
 
@@ -8618,7 +8687,7 @@ mod tests {
     }
 
     fn redeem(g: &mut Game, voucher: Voucher) {
-        g.shop.voucher = Some(voucher);
+        g.shop.vouchers = vec![voucher.into()];
         g.money = g.money.max(voucher.cost());
         g.handle_action(Action::BuyVoucher(voucher))
             .expect("buy voucher");
@@ -8627,7 +8696,12 @@ mod tests {
     #[test]
     fn test_shop_offers_a_voucher_after_cashout() {
         let g = game_in_shop(0);
-        let offered = g.shop.voucher.expect("ante 1 offers a voucher");
+        let offered = g
+            .shop
+            .vouchers
+            .first()
+            .map(|offer| offer.item)
+            .expect("ante 1 offers a voucher");
         // Only tier-1 vouchers can show up before anything is redeemed.
         assert_eq!(offered.requires(), None);
     }
@@ -8635,14 +8709,23 @@ mod tests {
     #[test]
     fn test_voucher_offer_survives_reroll_but_not_purchase() {
         let mut g = game_in_shop(50);
-        let offered = g.shop.voucher.expect("voucher offered");
+        let offered = g
+            .shop
+            .vouchers
+            .first()
+            .map(|offer| offer.item)
+            .expect("voucher offered");
 
         g.reroll().expect("reroll");
-        assert_eq!(g.shop.voucher, Some(offered), "reroll must not touch it");
+        assert_eq!(
+            g.shop.vouchers.first().map(|offer| offer.item),
+            Some(offered),
+            "reroll must not touch it"
+        );
 
         g.handle_action(Action::BuyVoucher(offered))
             .expect("buy voucher");
-        assert_eq!(g.shop.voucher, None);
+        assert!(g.shop.vouchers.is_empty());
         assert!(g.vouchers.has(offered));
         assert_eq!(g.money, 50 - 5 - offered.cost(), "reroll then voucher");
     }
@@ -8650,7 +8733,12 @@ mod tests {
     #[test]
     fn test_voucher_offer_stays_gone_for_the_rest_of_the_ante() {
         let mut g = game_in_shop(50);
-        let offered = g.shop.voucher.expect("voucher offered");
+        let offered = g
+            .shop
+            .vouchers
+            .first()
+            .map(|offer| offer.item)
+            .expect("voucher offered");
         g.handle_action(Action::BuyVoucher(offered))
             .expect("buy voucher");
 
@@ -8658,27 +8746,37 @@ mod tests {
         g.handle_action(Action::NextRound()).expect("next round");
         g.stage = Stage::PostBlind();
         g.handle_action(Action::CashOut(0)).expect("cash out");
-        assert_eq!(g.shop.voucher, None);
+        assert!(g.shop.vouchers.is_empty());
 
         // New ante: a fresh offer, and never the one already redeemed.
         g.ante_current = Ante::Two;
         g.stage = Stage::PostBlind();
         g.handle_action(Action::CashOut(0)).expect("cash out");
-        let next = g.shop.voucher.expect("ante 2 offers a voucher");
+        let next = g
+            .shop
+            .vouchers
+            .first()
+            .map(|offer| offer.item)
+            .expect("ante 2 offers a voucher");
         assert_ne!(next, offered);
     }
 
     #[test]
     fn test_cannot_buy_voucher_twice_or_without_funds() {
         let mut g = game_in_shop(0);
-        let offered = g.shop.voucher.expect("voucher offered");
+        let offered = g
+            .shop
+            .vouchers
+            .first()
+            .map(|offer| offer.item)
+            .expect("voucher offered");
         assert!(matches!(
             g.handle_action(Action::BuyVoucher(offered)),
             Err(GameError::InvalidBalance)
         ));
 
         redeem(&mut g, offered);
-        g.shop.voucher = Some(offered);
+        g.shop.vouchers = vec![offered.into()];
         g.money = 100;
         assert!(matches!(
             g.handle_action(Action::BuyVoucher(offered)),
@@ -8695,7 +8793,12 @@ mod tests {
             g.voucher_ante = None;
             g.ante_current = Ante::One;
             g.refresh_voucher_offer();
-            let offered = g.shop.voucher.expect("voucher offered");
+            let offered = g
+                .shop
+                .vouchers
+                .first()
+                .map(|offer| offer.item)
+                .expect("voucher offered");
             assert_eq!(offered.requires(), None, "upgrade offered with no base");
         }
 
@@ -8728,7 +8831,7 @@ mod tests {
         redeem(&mut g, Voucher::ClearanceSale);
 
         let joker = crate::joker::jokers_by_rarity(crate::joker::Rarity::Common)[0].clone();
-        g.shop.jokers = vec![joker.clone()];
+        g.shop.jokers = vec![joker.clone().into()];
         g.jokers.clear();
         let full = joker.cost();
         let money_before = g.money;
@@ -8736,7 +8839,7 @@ mod tests {
         assert_eq!(g.money, money_before - (full * 3 / 4));
 
         // Vouchers keep their sticker price.
-        g.shop.voucher = Some(Voucher::Blank);
+        g.shop.vouchers = vec![Voucher::Blank.into()];
         let money_before = g.money;
         g.handle_action(Action::BuyVoucher(Voucher::Blank))
             .expect("buy voucher");
@@ -8921,7 +9024,7 @@ mod tests {
         // Playing cards are one of four outcomes per slot; reroll until seen.
         let mut card = None;
         for _ in 0..500 {
-            if let Some(c) = g.shop.cards.first().copied() {
+            if let Some(c) = g.shop.cards.first().map(|offer| offer.item) {
                 card = Some(c);
                 break;
             }
@@ -8951,7 +9054,7 @@ mod tests {
 
         let mut card = None;
         for _ in 0..500 {
-            if let Some(c) = g.shop.cards.first().copied() {
+            if let Some(c) = g.shop.cards.first().map(|offer| offer.item) {
                 card = Some(c);
                 break;
             }
@@ -8972,7 +9075,12 @@ mod tests {
     #[test]
     fn test_buy_voucher_round_trips_through_the_action_space() {
         let mut g = game_in_shop(100);
-        let offered = g.shop.voucher.expect("voucher offered");
+        let offered = g
+            .shop
+            .vouchers
+            .first()
+            .map(|offer| offer.item)
+            .expect("voucher offered");
         let space = g.gen_action_space();
         let index = space
             .to_vec()

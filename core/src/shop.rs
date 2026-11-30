@@ -11,6 +11,7 @@ use crate::tarot::Tarot;
 use crate::voucher::{discounted, Voucher, Vouchers};
 use rand::distributions::WeightedIndex;
 use rand::prelude::*;
+use std::ops::{Deref, DerefMut};
 use strum::IntoEnumIterator;
 
 /// Everything shop generation reads off the `Game`. Bundled into one
@@ -66,20 +67,146 @@ impl<'a> ShopContext<'a> {
 
 const DEFAULT_SHOP_CARD_SLOTS: usize = 2;
 
+/// One item sitting on the shop shelf.
+///
+/// `cost` is the listed price *before* shop-wide discounts, so a simulated
+/// offer can be priced from [`ShopPriced::shop_price`] while an imported
+/// offer keeps whatever the client reported. `free` marks an offer the
+/// client zeroed (Coupon tag and similar): a free offer always costs $0 and
+/// ignores discounts.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShopOffer<T> {
+    pub item: T,
+    pub cost: usize,
+    pub free: bool,
+    /// True when the offered item is already owned (voucher imports). Such
+    /// an offer is shown for fidelity but cannot be bought again.
+    pub owned: bool,
+}
+
+/// The listed price of an item before any shop-wide discount.
+///
+/// This is only used to populate simulated offers; imported offers carry the
+/// client's cost verbatim.
+pub trait ShopPriced {
+    fn shop_price(&self) -> usize;
+}
+
+impl ShopPriced for Jokers {
+    fn shop_price(&self) -> usize {
+        self.cost()
+    }
+}
+
+impl ShopPriced for Consumable {
+    fn shop_price(&self) -> usize {
+        self.cost()
+    }
+}
+
+impl ShopPriced for Card {
+    fn shop_price(&self) -> usize {
+        self.shop_cost()
+    }
+}
+
+impl ShopPriced for Pack {
+    fn shop_price(&self) -> usize {
+        self.cost()
+    }
+}
+
+impl ShopPriced for Voucher {
+    fn shop_price(&self) -> usize {
+        self.cost()
+    }
+}
+
+impl<T> ShopOffer<T> {
+    /// A normal offer priced from an item's listed cost.
+    pub fn new(item: T) -> Self
+    where
+        T: ShopPriced,
+    {
+        Self {
+            cost: item.shop_price(),
+            item,
+            free: false,
+            owned: false,
+        }
+    }
+
+    /// An offer with an explicit cost, as reported by the live client.
+    pub fn with_cost(item: T, cost: usize, free: bool) -> Self {
+        Self {
+            item,
+            cost,
+            free,
+            owned: false,
+        }
+    }
+
+    /// An offer with an explicit cost and ownership state (vouchers).
+    pub fn with_owned(item: T, cost: usize, free: bool, owned: bool) -> Self {
+        Self {
+            item,
+            cost,
+            free,
+            owned,
+        }
+    }
+
+    /// What this offer costs right now. Free offers are always $0; otherwise
+    /// the shop-wide discount (Clearance Sale / Liquidation) applies.
+    pub fn effective_cost(&self, discount_pct: usize) -> usize {
+        if self.free {
+            0
+        } else {
+            discounted(self.cost, discount_pct)
+        }
+    }
+}
+
+impl<T: ShopPriced> From<T> for ShopOffer<T> {
+    fn from(item: T) -> Self {
+        Self::new(item)
+    }
+}
+
+impl<T> Deref for ShopOffer<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.item
+    }
+}
+
+impl<T> DerefMut for ShopOffer<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.item
+    }
+}
+
+pub type JokerOffer = ShopOffer<Jokers>;
+pub type ConsumableOffer = ShopOffer<Consumable>;
+pub type CardOffer = ShopOffer<Card>;
+pub type PackOffer = ShopOffer<Pack>;
+pub type VoucherOffer = ShopOffer<Voucher>;
+
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Default)]
 pub struct Shop {
-    pub jokers: Vec<Jokers>,
-    pub consumables: Vec<Consumable>,
+    pub jokers: Vec<JokerOffer>,
+    pub consumables: Vec<ConsumableOffer>,
     /// Playing cards for sale. Always empty until Magic Trick is redeemed.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub cards: Vec<Card>,
-    pub packs: Vec<Pack>,
-    /// This ante's voucher offer, if it hasn't been bought yet. Unlike
-    /// everything else in the shop it survives rerolls and persists
-    /// across every shop visit of the ante.
+    pub cards: Vec<CardOffer>,
+    pub packs: Vec<PackOffer>,
+    /// This ante's voucher offers, in display order. Vanilla offers one per
+    /// ante, but the Voucher tag adds another, so this is a list.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub voucher: Option<Voucher>,
+    pub vouchers: Vec<VoucherOffer>,
 }
 
 impl Shop {
@@ -122,7 +249,7 @@ impl Shop {
             match backend.gen_shop_item(ctx, &excl_jokers, &excl_tarots, &excl_planets) {
                 GeneratedItem::Joker(joker) => {
                     excl_jokers.push(joker.clone());
-                    self.jokers.push(joker);
+                    self.jokers.push(joker.into());
                 }
                 GeneratedItem::Consumable(c) => {
                     match &c {
@@ -130,9 +257,9 @@ impl Shop {
                         Consumable::Planet(p) => excl_planets.push(*p),
                         Consumable::Spectral(_) => {}
                     }
-                    self.consumables.push(c);
+                    self.consumables.push(c.into());
                 }
-                GeneratedItem::PlayingCard(card) => self.cards.push(card),
+                GeneratedItem::PlayingCard(card) => self.cards.push(card.into()),
             }
         }
     }
@@ -143,10 +270,14 @@ impl Shop {
     pub(crate) fn top_up_cards(&mut self, ctx: &ShopContext, backend: &mut Backend) {
         let filled = self.jokers.len() + self.consumables.len() + self.cards.len();
         let mut excl_jokers: Vec<Jokers> = ctx.held_jokers.to_vec();
-        excl_jokers.extend(self.jokers.clone());
+        excl_jokers.extend(self.jokers.iter().map(|offer| offer.item.clone()));
         let mut excl_tarots: Vec<Tarot> = Vec::new();
         let mut excl_planets: Vec<Planets> = Vec::new();
-        for c in ctx.held_consumables.iter().chain(self.consumables.iter()) {
+        for c in ctx
+            .held_consumables
+            .iter()
+            .chain(self.consumables.iter().map(|offer| &offer.item))
+        {
             match c {
                 Consumable::Tarot(t) => excl_tarots.push(*t),
                 Consumable::Planet(p) => excl_planets.push(*p),
@@ -158,7 +289,7 @@ impl Shop {
             match backend.gen_shop_item(ctx, &excl_jokers, &excl_tarots, &excl_planets) {
                 GeneratedItem::Joker(joker) => {
                     excl_jokers.push(joker.clone());
-                    self.jokers.push(joker);
+                    self.jokers.push(joker.into());
                 }
                 GeneratedItem::Consumable(c) => {
                     match &c {
@@ -166,9 +297,9 @@ impl Shop {
                         Consumable::Planet(p) => excl_planets.push(*p),
                         Consumable::Spectral(_) => {}
                     }
-                    self.consumables.push(c);
+                    self.consumables.push(c.into());
                 }
-                GeneratedItem::PlayingCard(card) => self.cards.push(card),
+                GeneratedItem::PlayingCard(card) => self.cards.push(card.into()),
             }
         }
     }
@@ -179,35 +310,57 @@ impl Shop {
         let p1 = backend.gen_pack(ctx, None);
         let exclude = (&p1.category, &p1.size);
         let p2 = backend.gen_pack(ctx, Some(exclude));
-        self.packs = vec![p1, p2];
-        for pack in &mut self.packs {
-            apply_telescope(pack, ctx);
+        self.packs = vec![p1.into(), p2.into()];
+        for offer in &mut self.packs {
+            apply_telescope(&mut offer.item, ctx);
         }
     }
 
     pub(crate) fn joker_from_index(&self, i: usize) -> Option<Jokers> {
-        Some(self.jokers[i].clone())
+        self.jokers.get(i).map(|offer| offer.item.clone())
     }
 
     pub(crate) fn consumable_from_index(&self, i: usize) -> Option<Consumable> {
-        self.consumables.get(i).cloned()
+        self.consumables.get(i).map(|offer| offer.item.clone())
     }
 
     pub(crate) fn pack_from_index(&self, i: usize) -> Option<Pack> {
-        self.packs.get(i).cloned()
+        self.packs.get(i).map(|offer| offer.item.clone())
     }
 
     pub(crate) fn card_from_index(&self, i: usize) -> Option<Card> {
-        self.cards.get(i).copied()
+        self.cards.get(i).map(|offer| offer.item)
+    }
+
+    pub(crate) fn joker_offer(&self, joker: &Jokers) -> Option<&JokerOffer> {
+        self.jokers.iter().find(|offer| offer.item == *joker)
+    }
+
+    pub(crate) fn consumable_offer(&self, consumable: &Consumable) -> Option<&ConsumableOffer> {
+        self.consumables
+            .iter()
+            .find(|offer| offer.item == *consumable)
+    }
+
+    pub(crate) fn card_offer(&self, card: &Card) -> Option<&CardOffer> {
+        self.cards.iter().find(|offer| offer.item.id == card.id)
+    }
+
+    pub(crate) fn pack_offer(&self, pack: &Pack) -> Option<&PackOffer> {
+        self.packs.iter().find(|offer| offer.item == *pack)
+    }
+
+    pub(crate) fn voucher_offer(&self, voucher: &Voucher) -> Option<&VoucherOffer> {
+        self.vouchers.iter().find(|offer| offer.item == *voucher)
     }
 
     pub(crate) fn buy_joker(&mut self, joker: &Jokers) -> Result<Jokers, GameError> {
         let i = self
             .jokers
             .iter()
-            .position(|j| j == joker)
+            .position(|offer| offer.item == *joker)
             .ok_or(GameError::NoJokerMatch)?;
-        Ok(self.jokers.remove(i))
+        Ok(self.jokers.remove(i).item)
     }
 
     pub(crate) fn buy_consumable(
@@ -217,40 +370,38 @@ impl Shop {
         let i = self
             .consumables
             .iter()
-            .position(|c| c == consumable)
+            .position(|offer| offer.item == *consumable)
             .ok_or(GameError::NoConsumableMatch)?;
-        Ok(self.consumables.remove(i))
+        Ok(self.consumables.remove(i).item)
     }
 
     pub(crate) fn buy_pack(&mut self, pack: &Pack) -> Result<Pack, GameError> {
         let i = self
             .packs
             .iter()
-            .position(|p| p == pack)
+            .position(|offer| offer.item == *pack)
             .ok_or(GameError::InvalidAction)?;
-        Ok(self.packs.remove(i))
+        Ok(self.packs.remove(i).item)
     }
 
     pub(crate) fn buy_card(&mut self, card: &Card) -> Result<Card, GameError> {
         let i = self
             .cards
             .iter()
-            .position(|c| c.id == card.id)
+            .position(|offer| offer.item.id == card.id)
             .ok_or(GameError::NoCardMatch)?;
-        Ok(self.cards.remove(i))
+        Ok(self.cards.remove(i).item)
     }
 
-    /// Takes the offered voucher off the shelf. Unlike the other buys it
-    /// clears the slot rather than removing from a list — there is only
-    /// ever one voucher on offer per ante.
+    /// Takes the offered voucher off the shelf, leaving the other offers
+    /// (the Voucher tag may put more than one up) untouched.
     pub(crate) fn buy_voucher(&mut self, voucher: &Voucher) -> Result<Voucher, GameError> {
-        match self.voucher {
-            Some(v) if v == *voucher => {
-                self.voucher = None;
-                Ok(v)
-            }
-            _ => Err(GameError::NoVoucherMatch),
-        }
+        let i = self
+            .vouchers
+            .iter()
+            .position(|offer| offer.item == *voucher)
+            .ok_or(GameError::NoVoucherMatch)?;
+        Ok(self.vouchers.remove(i).item)
     }
 
     pub(crate) fn gen_moves_buy_joker(
@@ -266,8 +417,8 @@ impl Shop {
             .jokers
             .clone()
             .into_iter()
-            .filter(move |j| discounted(j.cost(), discount) <= balance)
-            .map(Action::BuyJoker);
+            .filter(move |offer| offer.effective_cost(discount) <= balance)
+            .map(|offer| Action::BuyJoker(offer.item));
         Some(buys)
     }
 
@@ -286,8 +437,8 @@ impl Shop {
             .consumables
             .clone()
             .into_iter()
-            .filter(move |c| discounted(c.cost(), discount) <= balance)
-            .map(Action::BuyConsumable);
+            .filter(move |offer| offer.effective_cost(discount) <= balance)
+            .map(|offer| Action::BuyConsumable(offer.item));
         Some(buys)
     }
 
@@ -304,8 +455,8 @@ impl Shop {
             .packs
             .clone()
             .into_iter()
-            .filter(move |p| discounted(p.cost(), discount) <= balance)
-            .map(Action::BuyPack);
+            .filter(move |offer| offer.effective_cost(discount) <= balance)
+            .map(|offer| Action::BuyPack(offer.item));
         Some(buys)
     }
 
@@ -322,8 +473,8 @@ impl Shop {
             .cards
             .clone()
             .into_iter()
-            .filter(move |c| discounted(c.shop_cost(), discount) <= balance)
-            .map(Action::BuyPlayingCard);
+            .filter(move |offer| offer.effective_cost(discount) <= balance)
+            .map(|offer| Action::BuyPlayingCard(offer.item));
         Some(buys)
     }
 
@@ -332,8 +483,16 @@ impl Shop {
         balance: usize,
     ) -> Option<impl Iterator<Item = Action>> {
         // Vouchers are never discounted, so no `Vouchers` argument here.
-        let voucher = self.voucher.filter(|v| v.cost() <= balance)?;
-        Some(std::iter::once(Action::BuyVoucher(voucher)))
+        let offers: Vec<Voucher> = self
+            .vouchers
+            .iter()
+            .filter(|offer| offer.effective_cost(0) <= balance)
+            .map(|offer| offer.item)
+            .collect();
+        if offers.is_empty() {
+            return None;
+        }
+        Some(offers.into_iter().map(Action::BuyVoucher))
     }
 }
 
@@ -692,7 +851,7 @@ mod tests {
     fn test_shop_buy_joker() {
         let mut shop = Shop::new();
         let j1 = jokers_by_rarity(Rarity::Common)[0].clone();
-        shop.jokers = vec![j1.clone()];
+        shop.jokers = vec![j1.clone().into()];
         assert_eq!(shop.joker_from_index(0).expect("first joker"), j1.clone());
         shop.buy_joker(&j1).expect("buy joker");
     }
@@ -709,7 +868,7 @@ mod tests {
         j2.set_instance_id(2);
 
         let mut shop = Shop::new();
-        shop.jokers = vec![j1.clone(), j2.clone()];
+        shop.jokers = vec![j1.clone().into(), j2.clone().into()];
 
         let bought = shop.buy_joker(&j2).expect("buy joker");
         assert_eq!(bought.instance_id(), 2);
@@ -720,9 +879,9 @@ mod tests {
     #[test]
     fn test_shop_buy_consumable() {
         let mut shop = Shop::new();
-        shop.consumables = vec![Consumable::Planet(Planets::Mercury)];
+        shop.consumables = vec![Consumable::Planet(Planets::Mercury).into()];
         assert_eq!(shop.consumables.len(), 1);
-        let c1 = shop.consumables[0].clone();
+        let c1 = shop.consumables[0].item.clone();
         shop.buy_consumable(&c1).expect("buy consumable");
         assert_eq!(shop.consumables.len(), 0);
     }
@@ -739,6 +898,90 @@ mod tests {
         let bought = shop.buy_pack(&p1).expect("buy pack");
         assert_eq!(bought.category, p1.category);
         assert_eq!(shop.packs.len(), 1);
+    }
+
+    #[test]
+    fn test_generation_prices_offers_from_listed_costs() {
+        let mut shop = Shop::new();
+        let planetarium = Planetarium::new();
+        let vouchers = Vouchers::new();
+        let ctx = ShopContext::for_test(&planetarium, &vouchers, 1);
+        shop.refresh(&ctx, &mut fast_backend());
+
+        for offer in shop.jokers.iter() {
+            assert_eq!(offer.cost, offer.item.cost());
+            assert!(!offer.free);
+        }
+        for offer in shop.consumables.iter() {
+            assert_eq!(offer.cost, offer.item.cost());
+            assert!(!offer.free);
+        }
+        for offer in shop.packs.iter() {
+            assert_eq!(offer.cost, offer.item.cost());
+            assert!(!offer.free);
+            assert!(!offer.contents.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_offer_effective_cost_applies_discount_only_when_not_free() {
+        let card = Card::new(Value::Ace, Suit::Spade);
+        let offered = CardOffer::with_cost(card, 6, false);
+        assert_eq!(offered.effective_cost(0), 6);
+        assert_eq!(offered.effective_cost(25), 4);
+        assert_eq!(offered.effective_cost(50), 3);
+
+        let free = CardOffer::with_cost(card, 6, true);
+        assert_eq!(free.effective_cost(0), 0);
+        assert_eq!(free.effective_cost(50), 0, "free offers ignore discounts");
+    }
+
+    #[test]
+    fn test_offer_order_and_free_offer_are_preserved() {
+        let j1 = jokers_by_rarity(Rarity::Common)[0].clone();
+        let mut j2 = jokers_by_rarity(Rarity::Common)[1].clone();
+        j2.set_instance_id(99);
+        let mut shop = Shop::new();
+        shop.jokers = vec![j1.clone().into(), j2.clone().into()];
+        shop.jokers[0].free = true;
+        shop.jokers[0].cost = 8;
+
+        assert_eq!(shop.joker_from_index(0), Some(j1.clone()));
+        assert_eq!(shop.joker_from_index(1), Some(j2.clone()));
+        let vouchers = Vouchers::new();
+        let moves: Vec<Action> = shop
+            .gen_moves_buy_joker(0, &vouchers)
+            .expect("free joker is affordable")
+            .collect();
+        assert_eq!(moves, vec![Action::BuyJoker(j1)]);
+    }
+
+    #[test]
+    fn test_multiple_voucher_offers_are_independently_buyable() {
+        let mut shop = Shop::new();
+        shop.vouchers = vec![Voucher::Blank.into(), Voucher::Grabber.into()];
+        let moves: Vec<Action> = shop
+            .gen_moves_buy_voucher(0)
+            .map(|moves| moves.collect())
+            .unwrap_or_default();
+        // Both cost $10, so neither is affordable at $0.
+        assert!(moves.is_empty());
+
+        let moves: Vec<Action> = shop
+            .gen_moves_buy_voucher(10)
+            .expect("voucher offers exist")
+            .collect();
+        assert_eq!(
+            moves,
+            vec![
+                Action::BuyVoucher(Voucher::Blank),
+                Action::BuyVoucher(Voucher::Grabber),
+            ]
+        );
+
+        shop.buy_voucher(&Voucher::Blank).expect("buy first");
+        assert_eq!(shop.vouchers.len(), 1);
+        assert_eq!(shop.vouchers[0].item, Voucher::Grabber);
     }
 
     #[test]

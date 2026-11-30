@@ -617,7 +617,7 @@ impl Game {
             .jokers
             .iter()
             .enumerate()
-            .filter(|(_i, j)| self.price(j.cost()) <= self.money)
+            .filter(|(_i, offer)| offer.effective_cost(self.vouchers.discount_pct()) <= self.money)
             .for_each(|(i, _j)| {
                 space
                     .unmask_buy_joker(i)
@@ -636,7 +636,7 @@ impl Game {
             .consumables
             .iter()
             .enumerate()
-            .filter(|(_i, c)| self.price(c.cost()) <= self.money)
+            .filter(|(_i, offer)| offer.effective_cost(self.vouchers.discount_pct()) <= self.money)
             .for_each(|(i, _c)| {
                 space
                     .unmask_buy_consumable(i)
@@ -713,7 +713,7 @@ impl Game {
             .packs
             .iter()
             .enumerate()
-            .filter(|(_, p)| self.price(p.cost()) <= self.money)
+            .filter(|(_, offer)| offer.effective_cost(self.vouchers.discount_pct()) <= self.money)
             .for_each(|(i, _)| {
                 space.unmask_buy_pack(i).expect("valid index for buy pack");
             });
@@ -723,7 +723,12 @@ impl Game {
         if self.stage != Stage::Shop() {
             return;
         }
-        if self.shop.voucher.is_none_or(|v| v.cost() > self.money) {
+        if !self
+            .shop
+            .vouchers
+            .iter()
+            .any(|offer| offer.effective_cost(0) <= self.money)
+        {
             return;
         }
         space.unmask_buy_voucher();
@@ -742,7 +747,7 @@ impl Game {
             .cards
             .iter()
             .enumerate()
-            .filter(|(_, c)| self.price(c.shop_cost()) <= self.money)
+            .filter(|(_, offer)| offer.effective_cost(self.vouchers.discount_pct()) <= self.money)
             .for_each(|(i, _)| {
                 space
                     .unmask_buy_playing_card(i)

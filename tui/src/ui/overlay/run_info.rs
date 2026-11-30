@@ -124,7 +124,7 @@ fn render_vouchers(f: &mut Frame, app: &AppState, area: Rect) {
         }
     }
 
-    if let Some(offered) = app.game.shop.voucher {
+    if let Some(offered) = app.game.shop.vouchers.first() {
         lines.push(Line::from(""));
         lines.push(Line::from(vec![
             Span::styled("  In shop: ", Style::default().fg(Color::DarkGray)),

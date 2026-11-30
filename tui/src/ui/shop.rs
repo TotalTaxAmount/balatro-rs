@@ -287,7 +287,7 @@ fn render_packs_for_sale(f: &mut Frame, app: &mut AppState, area: Rect) {
 /// slot past the packs and is selected as the last cursor position of the
 /// ShopPacks zone.
 fn render_voucher_for_sale(f: &mut Frame, app: &mut AppState, area: Rect, slot: usize) {
-    let Some(voucher) = app.game.shop.voucher else {
+    let Some(voucher) = app.game.shop.vouchers.first() else {
         return;
     };
     let x = area.x + 1 + slot as u16 * SLOT_W;

@@ -194,7 +194,7 @@ impl GameState {
     /// The voucher this ante's shop is offering, if it's unsold.
     #[getter]
     fn shop_voucher(&self) -> Option<Voucher> {
-        self.game.shop.voucher
+        self.game.shop.vouchers.first().map(|offer| offer.item)
     }
 
     #[getter]

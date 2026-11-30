@@ -66,7 +66,7 @@ mod tests {
         g.start();
         g.money = 100;
         g.stage = Stage::Shop();
-        g.shop.consumables = vec![Consumable::Planet(Planets::Mercury)];
+        g.shop.consumables = vec![Consumable::Planet(Planets::Mercury).into()];
         g.handle_action(Action::BuyConsumable(Consumable::Planet(Planets::Mercury)))
             .unwrap();
         assert_eq!(g.consumables.len(), 1);
@@ -114,7 +114,7 @@ mod tests {
             Consumable::Planet(Planets::Pluto),
             Consumable::Planet(Planets::Mercury),
         ];
-        g.shop.consumables = vec![Consumable::Planet(Planets::Venus)];
+        g.shop.consumables = vec![Consumable::Planet(Planets::Venus).into()];
         let res = g.handle_action(Action::BuyConsumable(Consumable::Planet(Planets::Venus)));
         assert!(matches!(res, Err(GameError::NoAvailableSlot)));
     }
@@ -125,7 +125,7 @@ mod tests {
         g.start();
         g.money = 0;
         g.stage = Stage::Shop();
-        g.shop.consumables = vec![Consumable::Planet(Planets::Mercury)];
+        g.shop.consumables = vec![Consumable::Planet(Planets::Mercury).into()];
         let res = g.handle_action(Action::BuyConsumable(Consumable::Planet(Planets::Mercury)));
         assert!(matches!(res, Err(GameError::InvalidBalance)));
     }
@@ -175,7 +175,7 @@ mod tests {
         g.start();
         g.money = 100;
         g.stage = Stage::Shop();
-        g.shop.consumables = vec![Consumable::Planet(Planets::Mercury)];
+        g.shop.consumables = vec![Consumable::Planet(Planets::Mercury).into()];
         let actions: Vec<Action> = g.gen_actions().collect();
         assert!(actions.contains(&Action::BuyConsumable(Consumable::Planet(Planets::Mercury))));
     }
@@ -379,7 +379,7 @@ mod tests {
             size: PackSize::Normal,
             contents: vec![PackContent::Tarot(Tarot::Magician)],
         };
-        g.shop.packs = vec![pack.clone()];
+        g.shop.packs = vec![pack.clone().into()];
         g.handle_action(Action::BuyPack(pack)).unwrap();
         assert_eq!(g.stage, Stage::PackOpen());
         g.handle_action(Action::PickPackCard(PackContent::Tarot(Tarot::Magician)))
@@ -411,7 +411,7 @@ mod tests {
             size: PackSize::Normal,
             contents: vec![PackContent::Spectral(Spectral::Talisman)],
         };
-        g.shop.packs = vec![pack.clone()];
+        g.shop.packs = vec![pack.clone().into()];
         g.handle_action(Action::BuyPack(pack)).unwrap();
         g.handle_action(Action::PickPackCard(PackContent::Spectral(
             Spectral::Talisman,

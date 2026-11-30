@@ -1124,7 +1124,7 @@ fn astronomer_makes_planets_free() {
     g.stage = crate::stage::Stage::Shop();
     g.money = 0;
     let planet = crate::consumable::Consumable::Planet(crate::planet::Planets::Pluto);
-    g.shop.consumables.push(planet);
+    g.shop.consumables.push(planet.into());
     g.buy_consumable(planet).expect("free planet");
     assert_eq!(g.money, 0);
 }
