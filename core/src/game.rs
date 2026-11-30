@@ -149,7 +149,18 @@ pub struct Game {
     /// blind round ends, before `clear_blind` resets the round counter.
     #[cfg_attr(feature = "serde", serde(default))]
     pub unused_discards: usize,
+    /// Whether `unused_discards` came from a client that exposed
+    /// `G.GAME.unused_discards`. Older payloads leave the counter at zero, so
+    /// the differential harness only treats it as a hard field when observed.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub unused_discards_observed: bool,
     pub blind: Option<Blind>,
+    /// The client's authoritative `G.GAME.blind_on_deck` at BLIND_SELECT.
+    /// Imported observations keep it until the blind is selected or skipped;
+    /// the simulator normally leaves it `None` and derives the next blind from
+    /// `blind` instead.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub blind_on_deck: Option<Blind>,
     #[cfg_attr(feature = "serde", serde(default))]
     pub current_boss: Option<BossBlind>,
     pub stage: Stage,
@@ -427,6 +438,7 @@ impl Game {
             next_shop_coupon: false,
             next_round_hand_size_bonus: 0,
             unused_discards: 0,
+            unused_discards_observed: false,
             action_history: Vec::new(),
             vouchers: Vouchers::new(),
             voucher_ante: None,
@@ -434,6 +446,7 @@ impl Game {
             effect_registry: EffectRegistry::new(),
             consumables: Vec::new(),
             blind: None,
+            blind_on_deck: None,
             current_boss: None,
             stage: Stage::PreBlind(),
             ante_start,
@@ -742,6 +755,21 @@ impl Game {
         self.available.empty();
         self.backend.shuffle_deck(&mut self.deck);
         self.roll_discard_selectors();
+    }
+
+    /// The next blind the run will enter.
+    ///
+    /// `blind_on_deck` is authoritative when the client exposes it at
+    /// BLIND_SELECT (the current blind is already cleared there, so `blind`
+    /// alone would answer `Small` for every later blind). Otherwise the
+    /// simulator derives it from the current blind.
+    pub fn next_blind(&self) -> Blind {
+        if matches!(self.stage, Stage::PreBlind()) {
+            if let Some(blind) = self.blind_on_deck {
+                return blind;
+            }
+        }
+        self.blind.map(|blind| blind.next()).unwrap_or(Blind::Small)
     }
 
     /// The boss currently in effect, or `None` if we're not in the middle of
@@ -3651,18 +3679,12 @@ impl Game {
             return Err(GameError::InvalidStage);
         }
         // provided blind must be expected next blind
-        if let Some(current) = self.blind {
-            if blind != current.next() {
-                return Err(GameError::InvalidBlind);
-            }
-        } else {
-            // if game just started, blind will be None, in which case
-            // we can only set it to small.
-            if blind != Blind::Small {
-                return Err(GameError::InvalidBlind);
-            }
+        let expected = self.next_blind();
+        if blind != expected {
+            return Err(GameError::InvalidBlind);
         }
         self.blind = Some(blind);
+        self.blind_on_deck = None;
         self.stage = Stage::Blind(blind);
         if blind == Blind::Boss {
             // The Ox compares against the most-played type as it stood when the
@@ -3705,14 +3727,11 @@ impl Game {
         if blind == Blind::Boss {
             return Err(GameError::InvalidBlind);
         }
-        if let Some(current) = self.blind {
-            if blind != current.next() {
-                return Err(GameError::InvalidBlind);
-            }
-        } else if blind != Blind::Small {
+        if blind != self.next_blind() {
             return Err(GameError::InvalidBlind);
         }
         self.blind = Some(blind);
+        self.blind_on_deck = None;
         self.stage = Stage::PreBlind();
         self.skips += 1;
         let tag = self
@@ -3751,6 +3770,7 @@ impl Game {
         self.stage = Stage::PreBlind();
         self.round += 1;
         self.rerolls_this_shop = 0;
+        self.blind_on_deck = None;
         self.emit(GameEvent::ShopEnd);
         Ok(())
     }
@@ -3884,7 +3904,7 @@ impl Game {
     pub fn apply_live_action(&mut self, action: LiveAction) -> Result<(), GameError> {
         match action {
             LiveAction::SelectNextBlind => {
-                let next = self.blind.map(|blind| blind.next()).unwrap_or(Blind::Small);
+                let next = self.next_blind();
                 self.select_blind(next)
             }
             LiveAction::Play(ids) => {
