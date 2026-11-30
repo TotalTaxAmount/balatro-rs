@@ -40,6 +40,11 @@ pub(crate) trait RngBackend {
 
     fn gen_pack(&mut self, ctx: &ShopContext, exclude: Option<(&PackCategory, &PackSize)>) -> Pack;
 
+    /// Generate a pack of a specific category and size. Tag-granted packs
+    /// (Standard/Charm/Meteor/Buffoon/Ethereal) skip the category roll but
+    /// still go through the backend's normal content generation.
+    fn gen_pack_of(&mut self, ctx: &ShopContext, category: PackCategory, size: PackSize) -> Pack;
+
     /// This ante's voucher offer, drawn from the vouchers still
     /// offerable (see `Vouchers::offerable`). `None` once all 32 are
     /// redeemed.
@@ -166,6 +171,17 @@ impl RngBackend for FastBackend {
             ctx.planetarium,
             ctx.edition_prob_mult(),
             exclude,
+            ctx.held_jokers,
+            &mut self.rng,
+        )
+    }
+
+    fn gen_pack_of(&mut self, ctx: &ShopContext, category: PackCategory, size: PackSize) -> Pack {
+        self.pack_gen.gen_pack_of(
+            ctx.planetarium,
+            ctx.edition_prob_mult(),
+            category,
+            size,
             ctx.held_jokers,
             &mut self.rng,
         )
@@ -410,6 +426,10 @@ impl RngBackend for RealBackend {
         _exclude: Option<(&PackCategory, &PackSize)>,
     ) -> Pack {
         let (category, size) = self.instance.next_pack(ctx.ante);
+        self.gen_pack_of(ctx, category, size)
+    }
+
+    fn gen_pack_of(&mut self, ctx: &ShopContext, category: PackCategory, size: PackSize) -> Pack {
         let count = balatro_seed::pack_card_count(category, size);
         let contents = self.gen_pack_contents(ctx.ante, category, count);
         Pack {
@@ -590,6 +610,13 @@ impl RngBackend for Backend {
         match self {
             Backend::Fast(b) => b.gen_pack(ctx, exclude),
             Backend::Real(b) => b.gen_pack(ctx, exclude),
+        }
+    }
+
+    fn gen_pack_of(&mut self, ctx: &ShopContext, category: PackCategory, size: PackSize) -> Pack {
+        match self {
+            Backend::Fast(b) => b.gen_pack_of(ctx, category, size),
+            Backend::Real(b) => b.gen_pack_of(ctx, category, size),
         }
     }
 

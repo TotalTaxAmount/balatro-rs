@@ -9,12 +9,12 @@ use crate::effect::{EffectRegistry, Effects, GameEvent, RuleFlag};
 use crate::error::GameError;
 use crate::hand::{HandRules, MadeHand, SelectHand};
 use crate::joker::{joker_display, JokerEffects, JokerState, Jokers, Rarity, Stickers};
-use crate::pack::{OpenPackState, Pack, PackCategory, PackContent};
+use crate::pack::{OpenPackState, Pack, PackCategory, PackContent, PackSize};
 use crate::planet::{Planetarium, Planets};
 use crate::rank::HandRank;
 use crate::rng::{Backend, FastBackend, RealBackend, RngBackend};
 use crate::score::{ScoreSource, ScoreStep, ScoreTrace};
-use crate::shop::{Shop, ShopContext, VoucherOffer};
+use crate::shop::{apply_telescope, JokerOffer, PackOffer, Shop, ShopContext, VoucherOffer};
 use crate::spectral::SpectralEffect;
 use crate::stage::{Blind, BlindExt, End, Stage};
 use crate::tag::{Tag, TagInstance};
@@ -3001,7 +3001,144 @@ impl Game {
         let vouchers = self.vouchers.clone();
         let ctx = self.shop_context(&planetarium, &held_consumables, &held_jokers, &vouchers);
         self.shop.refresh(&ctx, &mut self.backend);
+        self.apply_pending_shop_tags();
         Ok(())
+    }
+
+    /// Consume the one-shot tag effects queued by `apply_tag` against the
+    /// shop that `cashout` just generated.
+    ///
+    /// Only `cashout` calls this. Rerolls, card refreshes, and live imports
+    /// never reach it, so a tag cannot be applied twice or modify a
+    /// client-authoritative shop; every field is cleared after one use.
+    ///
+    /// The 1.3a queues are per-tag-category, so the original cross-category
+    /// bank order is not recoverable. Within each queue order is preserved;
+    /// across queues, edition tags see the generated stock first, then
+    /// forced-rarity tags append Jokers, then the shop-wide free flags,
+    /// vouchers, packs, and reroll price are applied.
+    fn apply_pending_shop_tags(&mut self) {
+        let has_pending = !self.next_shop_forced_rarities.is_empty()
+            || !self.next_shop_free_joker_editions.is_empty()
+            || self.next_shop_free_initial
+            || self.next_shop_extra_vouchers > 0
+            || !self.next_shop_free_packs.is_empty()
+            || self.next_shop_free_rerolls
+            || self.next_shop_coupon;
+        if !has_pending {
+            return;
+        }
+
+        let planetarium = self.planetarium.clone();
+        let held_consumables = self.consumables.clone();
+        let held_jokers = self.jokers.clone();
+        let vouchers = self.vouchers.clone();
+        let ctx = self.shop_context(&planetarium, &held_consumables, &held_jokers, &vouchers);
+
+        // Edition tags target only the Jokers that shop generation actually
+        // rolled. Record that boundary before forced-rarity tags append more.
+        let initial_jokers = self.shop.jokers.len();
+        for edition in std::mem::take(&mut self.next_shop_free_joker_editions) {
+            let Some(offer) = self.shop.jokers[..initial_jokers]
+                .iter_mut()
+                .find(|offer| offer.item.edition() == Edition::Base)
+            else {
+                // The initial shop rolled no base-edition Joker. The client
+                // has nothing to attach the edition to, so the tag is dropped
+                // rather than inventing an extra Joker.
+                continue;
+            };
+            offer.item.set_edition(edition);
+            offer.free = true;
+        }
+
+        let mut exclude = held_jokers.clone();
+        exclude.extend(self.shop.jokers.iter().map(|offer| offer.item.clone()));
+        let prob_mult = self.prob_mult;
+        for rarity in std::mem::take(&mut self.next_shop_forced_rarities) {
+            let joker = self
+                .backend
+                .gen_joker_of_rarity(ctx.ante, prob_mult, &exclude, rarity);
+            exclude.push(joker.clone());
+            let mut offer = JokerOffer::new(joker);
+            offer.free = true;
+            self.shop.jokers.push(offer);
+        }
+
+        if self.next_shop_free_initial {
+            for offer in &mut self.shop.jokers {
+                offer.free = true;
+            }
+            for offer in &mut self.shop.consumables {
+                offer.free = true;
+            }
+            for offer in &mut self.shop.packs {
+                offer.free = true;
+            }
+        }
+        // Coupon covers only Jokers and Consumables, never packs or vouchers.
+        if self.next_shop_coupon {
+            for offer in &mut self.shop.jokers {
+                offer.free = true;
+            }
+            for offer in &mut self.shop.consumables {
+                offer.free = true;
+            }
+        }
+
+        for _ in 0..self.next_shop_extra_vouchers {
+            let Some(voucher) = self.backend.gen_voucher(ctx.ante, &vouchers) else {
+                break;
+            };
+            if self.shop.vouchers.iter().any(|offer| offer.item == voucher) {
+                // The draw duplicated an offer already on the shelf. Fall
+                // back to the first still-offerable voucher so the tag always
+                // widens the shelf instead of silently doing nothing.
+                let fallback = vouchers
+                    .offerable()
+                    .into_iter()
+                    .find(|v| !self.shop.vouchers.iter().any(|o| o.item == *v));
+                let Some(fallback) = fallback else {
+                    break;
+                };
+                self.shop.vouchers.push(VoucherOffer::from(fallback));
+            } else {
+                self.shop.vouchers.push(VoucherOffer::from(voucher));
+            }
+        }
+
+        for category in std::mem::take(&mut self.next_shop_free_packs) {
+            // Standard/Charm/Meteor/Buffoon grant Mega packs; Ethereal grants
+            // a Normal Spectral pack.
+            let size = if category == PackCategory::Spectral {
+                PackSize::Normal
+            } else {
+                PackSize::Mega
+            };
+            let mut pack = self.backend.gen_pack_of(&ctx, category, size);
+            // Tag packs go through the same Telescope adjustment as the two
+            // packs `Shop::refresh` stocks.
+            apply_telescope(&mut pack, &ctx);
+            let mut offer = PackOffer::new(pack);
+            offer.free = true;
+            self.shop.packs.push(offer);
+        }
+
+        if self.next_shop_free_rerolls {
+            // D6: the next shop's reroll price starts at $0. `reroll` then
+            // increments it after each paid reroll ($1, $2, ...); a free
+            // reroll from Chaos the Clown is consumed first and leaves the
+            // price at $0.
+            self.reroll_cost = 0;
+        }
+
+        self.next_shop_forced_rarities.clear();
+        self.next_shop_free_initial = false;
+        self.next_shop_free_joker_editions.clear();
+        self.next_shop_extra_vouchers = 0;
+        self.next_shop_free_packs.clear();
+        self.next_shop_free_rerolls = false;
+        self.next_shop_coupon = false;
     }
 
     /// Draws this ante's voucher the first time its shop opens. Within an
@@ -10389,5 +10526,283 @@ mod tests {
         assert_eq!(g.skips, 1);
         assert_eq!(g.tags, vec![TagInstance::new(Tag::Speed)]);
         assert_eq!(g.stage, Stage::PreBlind());
+    }
+
+    // --- Pending shop tags consumed by shop generation (1.3b) ---
+
+    fn cashout_with_tags(tags: &[Tag]) -> Game {
+        let mut g = Game {
+            stage: Stage::PostBlind(),
+            ..Default::default()
+        };
+        g.money = 100;
+        g.tags = tags.iter().copied().map(TagInstance::new).collect();
+        g.cashout().expect("cashout");
+        g
+    }
+
+    fn seeded_cashout_with_tags(seed: u64, tags: &[Tag]) -> Game {
+        let config = Config {
+            seed: Some(seed),
+            ..Config::default()
+        };
+        let mut g = Game::new(config);
+        g.stage = Stage::PostBlind();
+        g.money = 100;
+        g.tags = tags.iter().copied().map(TagInstance::new).collect();
+        g.cashout().expect("cashout");
+        g
+    }
+
+    #[test]
+    fn cashout_consumes_forced_rarity_tags_in_order() {
+        let g = cashout_with_tags(&[Tag::Rare, Tag::Uncommon]);
+
+        // The initial stock is never free, so these are exactly the Jokers
+        // the rarity tags appended, in queue order.
+        let added: Vec<Rarity> = g
+            .shop
+            .jokers
+            .iter()
+            .filter(|offer| offer.free)
+            .map(|offer| offer.item.rarity())
+            .collect();
+        assert_eq!(added, vec![Rarity::Rare, Rarity::Uncommon]);
+        assert!(g.next_shop_forced_rarities.is_empty());
+    }
+
+    #[test]
+    fn cashout_applies_each_free_joker_edition_to_initial_stock() {
+        for (tag, edition) in [
+            (Tag::Negative, Edition::Negative),
+            (Tag::Foil, Edition::Foil),
+            (Tag::Holographic, Edition::Holographic),
+            (Tag::Polychrome, Edition::Polychrome),
+        ] {
+            let mut applied = false;
+            for seed in 0..200 {
+                let g = seeded_cashout_with_tags(seed, &[tag]);
+                assert!(g.next_shop_free_joker_editions.is_empty());
+                if g.shop
+                    .jokers
+                    .iter()
+                    .any(|offer| offer.free && offer.item.edition() == edition)
+                {
+                    applied = true;
+                    break;
+                }
+            }
+            assert!(applied, "no seeded shop applied {edition:?}");
+        }
+    }
+
+    #[test]
+    fn cashout_applies_queued_joker_editions_in_order() {
+        for seed in 0..500 {
+            let g = seeded_cashout_with_tags(seed, &[Tag::Negative, Tag::Foil]);
+            let free_editions: Vec<Edition> = g
+                .shop
+                .jokers
+                .iter()
+                .filter(|offer| offer.free)
+                .map(|offer| offer.item.edition())
+                .collect();
+            if free_editions.len() == 2 {
+                assert_eq!(free_editions, vec![Edition::Negative, Edition::Foil]);
+                assert!(g.next_shop_free_joker_editions.is_empty());
+                return;
+            }
+        }
+        panic!("no seeded shop rolled two base-edition Jokers");
+    }
+
+    #[test]
+    fn free_joker_edition_is_dropped_when_no_base_joker_is_available() {
+        let mut g = Game {
+            stage: Stage::PostBlind(),
+            ..Default::default()
+        };
+        g.money = 100;
+        g.cashout().expect("cashout");
+
+        // Replace the generated stock with a single already-editioned Joker.
+        g.shop.jokers.clear();
+        let mut joker = Jokers::TheJoker(TheJoker::default());
+        joker.set_edition(Edition::Holographic);
+        g.shop.jokers.push(JokerOffer::new(joker));
+        g.next_shop_free_joker_editions = vec![Edition::Foil];
+
+        g.apply_pending_shop_tags();
+
+        assert!(g.next_shop_free_joker_editions.is_empty());
+        assert_eq!(g.shop.jokers.len(), 1, "no synthetic Joker is created");
+        assert!(!g.shop.jokers[0].free);
+        assert_eq!(g.shop.jokers[0].item.edition(), Edition::Holographic);
+    }
+
+    #[test]
+    fn cashout_investment_frees_initial_jokers_consumables_and_packs() {
+        let g = cashout_with_tags(&[Tag::Investment]);
+
+        assert!(!g.next_shop_free_initial);
+        assert!(!g.shop.jokers.is_empty() || !g.shop.consumables.is_empty());
+        assert!(g.shop.jokers.iter().all(|offer| offer.free));
+        assert!(g.shop.consumables.iter().all(|offer| offer.free));
+        assert_eq!(g.shop.packs.len(), 2);
+        assert!(g.shop.packs.iter().all(|offer| offer.free));
+        // Investment does not cover vouchers or playing cards.
+        assert!(g.shop.vouchers.iter().all(|offer| !offer.free));
+        assert!(g.shop.cards.iter().all(|offer| !offer.free));
+    }
+
+    #[test]
+    fn cashout_coupon_frees_only_initial_jokers_and_consumables() {
+        let g = cashout_with_tags(&[Tag::Coupon]);
+
+        assert!(!g.next_shop_coupon);
+        assert!(!g.shop.jokers.is_empty() || !g.shop.consumables.is_empty());
+        assert!(g.shop.jokers.iter().all(|offer| offer.free));
+        assert!(g.shop.consumables.iter().all(|offer| offer.free));
+        assert!(g.shop.packs.iter().all(|offer| !offer.free));
+        assert!(g.shop.vouchers.iter().all(|offer| !offer.free));
+        assert!(g.shop.cards.iter().all(|offer| !offer.free));
+    }
+
+    #[test]
+    fn cashout_voucher_tag_adds_an_extra_offer() {
+        let g = cashout_with_tags(&[Tag::Voucher]);
+
+        // The normal ante offer plus the tag's additional voucher.
+        assert_eq!(g.shop.vouchers.len(), 2);
+        assert_ne!(g.shop.vouchers[0].item, g.shop.vouchers[1].item);
+        assert!(g
+            .shop
+            .vouchers
+            .iter()
+            .all(|offer| !offer.free && !offer.owned));
+        assert_eq!(g.next_shop_extra_vouchers, 0);
+    }
+
+    #[test]
+    fn cashout_tag_packs_are_mega_except_ethereal() {
+        let g = cashout_with_tags(&[
+            Tag::Standard,
+            Tag::Charm,
+            Tag::Meteor,
+            Tag::Buffoon,
+            Tag::Ethereal,
+        ]);
+
+        // Two normal shelf packs, then one tag pack per queued category.
+        assert_eq!(g.shop.packs.len(), 7);
+        let expected = [
+            (PackCategory::Standard, PackSize::Mega),
+            (PackCategory::Arcana, PackSize::Mega),
+            (PackCategory::Celestial, PackSize::Mega),
+            (PackCategory::Buffoon, PackSize::Mega),
+            (PackCategory::Spectral, PackSize::Normal),
+        ];
+        for (offer, (category, size)) in g.shop.packs[2..].iter().zip(expected) {
+            assert_eq!(offer.item.category, category);
+            assert_eq!(offer.item.size, size);
+            assert!(offer.free);
+            assert_eq!(offer.cost, offer.item.cost());
+            let expected_count = balatro_seed::pack_card_count(category, size) as usize;
+            assert_eq!(offer.item.contents.len(), expected_count);
+        }
+        assert!(g.next_shop_free_packs.is_empty());
+    }
+
+    #[test]
+    fn cashout_tag_celestial_pack_respects_telescope() {
+        let mut g = Game {
+            stage: Stage::PostBlind(),
+            ..Default::default()
+        };
+        g.money = 100;
+        g.vouchers.redeem(Voucher::Telescope);
+        g.planetarium.play(HandRank::Flush);
+        g.tags = vec![Tag::Meteor.into()];
+
+        g.cashout().expect("cashout");
+
+        let pack = g.shop.packs.last().expect("tag-granted pack");
+        assert!(pack.free);
+        assert_eq!(pack.item.category, PackCategory::Celestial);
+        assert!(
+            pack.item.contents.iter().any(|content| matches!(
+                content,
+                PackContent::Planet(planet) if planet.hand_rank() == HandRank::Flush
+            )),
+            "Telescope should put the most played Planet in a tag-granted pack"
+        );
+    }
+
+    #[test]
+    fn cashout_d6_starts_the_next_shop_reroll_at_zero() {
+        let mut g = cashout_with_tags(&[Tag::D6]);
+
+        assert_eq!(g.reroll_cost, 0);
+        assert!(!g.next_shop_free_rerolls);
+
+        let before = g.money;
+        g.reroll().expect("first reroll");
+        assert_eq!(g.money, before, "the first reroll is free");
+        assert_eq!(g.reroll_cost, 1);
+
+        g.reroll().expect("second reroll");
+        assert_eq!(g.money, before - 1, "the second reroll costs $1");
+        assert_eq!(g.reroll_cost, 2);
+    }
+
+    #[test]
+    fn cashout_clears_every_pending_shop_tag_field() {
+        let g = cashout_with_tags(&[
+            Tag::Uncommon,
+            Tag::Rare,
+            Tag::Negative,
+            Tag::Foil,
+            Tag::Holographic,
+            Tag::Polychrome,
+            Tag::Investment,
+            Tag::Voucher,
+            Tag::Standard,
+            Tag::Charm,
+            Tag::Meteor,
+            Tag::Buffoon,
+            Tag::Ethereal,
+            Tag::Coupon,
+            Tag::D6,
+        ]);
+
+        assert!(g.tags.is_empty());
+        assert!(g.next_shop_forced_rarities.is_empty());
+        assert!(!g.next_shop_free_initial);
+        assert!(g.next_shop_free_joker_editions.is_empty());
+        assert_eq!(g.next_shop_extra_vouchers, 0);
+        assert!(g.next_shop_free_packs.is_empty());
+        assert!(!g.next_shop_free_rerolls);
+        assert!(!g.next_shop_coupon);
+    }
+
+    #[test]
+    fn reroll_does_not_reapply_initial_shop_tags() {
+        let mut g = cashout_with_tags(&[Tag::Coupon, Tag::Standard]);
+
+        assert_eq!(g.shop.packs.len(), 3);
+        assert!(g.shop.packs[2].free);
+        assert!(g.shop.jokers.iter().all(|offer| offer.free));
+        assert!(g.shop.consumables.iter().all(|offer| offer.free));
+
+        g.reroll().expect("reroll");
+
+        assert_eq!(g.shop.packs.len(), 3, "rerolls leave packs alone");
+        assert!(g.shop.packs[2].free);
+        assert!(
+            !g.shop.jokers.is_empty() || !g.shop.consumables.is_empty(),
+            "the rerolled shelf has cards"
+        );
+        assert!(g.shop.jokers.iter().all(|offer| !offer.free));
+        assert!(g.shop.consumables.iter().all(|offer| !offer.free));
     }
 }

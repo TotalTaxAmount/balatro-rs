@@ -499,7 +499,7 @@ impl Shop {
 /// Telescope guarantees the most played hand's Planet card in every
 /// Celestial Pack. Applied after generation so it works the same for both
 /// RNG backends.
-fn apply_telescope(pack: &mut Pack, ctx: &ShopContext) {
+pub(crate) fn apply_telescope(pack: &mut Pack, ctx: &ShopContext) {
     if !ctx.vouchers.telescope() || pack.category != PackCategory::Celestial {
         return;
     }
@@ -762,16 +762,30 @@ impl PackGenerator {
         let idx = dist.sample(rng);
         let (category, size, _) = choices[idx];
 
+        self.gen_pack_of(planetarium, prob_mult, *category, *size, held_jokers, rng)
+    }
+
+    /// Build a pack of a fixed category and size. Used by tag-granted packs,
+    /// which skip the category roll but keep the normal contents path.
+    pub(crate) fn gen_pack_of(
+        &self,
+        planetarium: &Planetarium,
+        prob_mult: u32,
+        category: PackCategory,
+        size: PackSize,
+        held_jokers: &[Jokers],
+        rng: &mut impl Rng,
+    ) -> Pack {
         // Shared with `RealBackend` (`rng.rs`) so Fast/Real modes can never disagree
         // on pack content counts - Buffoon and Spectral share the smaller 2/4/4
         // shape, everything else is 3/5/5.
-        let count = balatro_seed::pack_card_count(*category, *size) as usize;
-
-        let contents = self.gen_contents(category, count, planetarium, prob_mult, held_jokers, rng);
+        let count = balatro_seed::pack_card_count(category, size) as usize;
+        let contents =
+            self.gen_contents(&category, count, planetarium, prob_mult, held_jokers, rng);
 
         Pack {
-            category: *category,
-            size: *size,
+            category,
+            size,
             contents,
         }
     }
