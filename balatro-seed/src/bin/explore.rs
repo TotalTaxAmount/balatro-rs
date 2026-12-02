@@ -96,7 +96,12 @@ fn render_shop_item(item: ShopItem) -> String {
     }
 }
 
-fn render_pack_contents(inst: &mut Instance, category: PackCategory, count: i32, ante: i32) -> String {
+fn render_pack_contents(
+    inst: &mut Instance,
+    category: PackCategory,
+    count: i32,
+    ante: i32,
+) -> String {
     match category {
         PackCategory::Celestial => inst
             .next_celestial_pack(count, ante)

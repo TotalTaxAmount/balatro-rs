@@ -442,7 +442,13 @@ mod tests {
             g.jokers[0].set_edition(Edition::Base);
         }
 
-        assert!(saw_base, "1-in-4 gate should sometimes not fire in 200 tries");
-        assert!(saw_edition, "1-in-4 gate should sometimes fire in 200 tries");
+        assert!(
+            saw_base,
+            "1-in-4 gate should sometimes not fire in 200 tries"
+        );
+        assert!(
+            saw_edition,
+            "1-in-4 gate should sometimes fire in 200 tries"
+        );
     }
 }

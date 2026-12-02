@@ -7,7 +7,10 @@ pub(crate) struct Pool<T: 'static> {
 }
 
 impl<T> Pool<T> {
-    pub(crate) const fn new(names: &'static [&'static str], resolver: fn(&str) -> Option<T>) -> Self {
+    pub(crate) const fn new(
+        names: &'static [&'static str],
+        resolver: fn(&str) -> Option<T>,
+    ) -> Self {
         Pool { names, resolver }
     }
 

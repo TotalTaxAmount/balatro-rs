@@ -2830,6 +2830,10 @@ impl Game {
         let _ = self.available.select_card(card);
     }
 
+    pub fn consecutive_hands_without_face_card(&self) -> usize {
+        self.consecutive_hands_without_face_card
+    }
+
     pub fn set_consecutive_hands_without_face_card(&mut self, count: usize) {
         self.consecutive_hands_without_face_card = count;
     }

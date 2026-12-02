@@ -130,7 +130,8 @@ pub const COMMON_JOKERS: &[&str] = &[
     "Shoot the Moon",
 ];
 
-pub(crate) const COMMON_JOKERS_POOL: Pool<Jokers> = Pool::new(COMMON_JOKERS, resolve::resolve_joker);
+pub(crate) const COMMON_JOKERS_POOL: Pool<Jokers> =
+    Pool::new(COMMON_JOKERS, resolve::resolve_joker);
 
 pub const UNCOMMON_JOKERS: &[&str] = &[
     "Joker Stencil",
